@@ -3,6 +3,7 @@ import {
   clearSession,
   getShelterData,
   postNeed,
+  postNeedsBatch,
   changeNeedQty,
   cancelNeed,
   markDelivered,
@@ -30,6 +31,9 @@ const needForm = document.getElementById("need-form");
 const needItem = document.getElementById("need-item");
 const needSize = document.getElementById("need-size");
 const needQty = document.getElementById("need-qty");
+const needAddCartBtn = document.getElementById("need-add-cart-btn");
+const needSubmitBtn = document.getElementById("need-submit-btn");
+const needCartList = document.getElementById("need-cart-list");
 const needsList = document.getElementById("needs-list");
 const deliveriesList = document.getElementById("deliveries-list");
 const toastEl = document.getElementById("toast");
@@ -40,6 +44,7 @@ if (!session || session.role !== "shelter") {
 }
 
 let toastTimer = null;
+let needCart = [];
 
 function showToast(message, type = "success") {
   toastEl.textContent = message;
@@ -55,6 +60,33 @@ function el(tag, className, text) {
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
+}
+
+function renderNeedCart() {
+  needCartList.replaceChildren();
+  needSubmitBtn.textContent =
+    needCart.length > 0
+      ? `Post need (${needCart.length} ${needCart.length === 1 ? "item" : "items"})`
+      : "Post need";
+
+  for (let i = 0; i < needCart.length; i += 1) {
+    const entry = needCart[i];
+    const row = el("div", "cart-row");
+    const label = document.createElement("span");
+    label.appendChild(el("strong", "", `${entry.qty}× `));
+    label.appendChild(
+      document.createTextNode(`${entry.item} (${entry.size})`)
+    );
+    const removeBtn = el("button", "btn btn-danger cart-remove-btn", "Remove");
+    removeBtn.type = "button";
+    removeBtn.addEventListener("click", () => {
+      needCart.splice(i, 1);
+      renderNeedCart();
+    });
+    row.appendChild(label);
+    row.appendChild(removeBtn);
+    needCartList.appendChild(row);
+  }
 }
 
 function makeStat(label, value) {
@@ -286,11 +318,35 @@ needItem.addEventListener("change", () => {
   syncSizeOptions(needItem, needSize);
 });
 
+needAddCartBtn.addEventListener("click", () => {
+  const qty = Number(needQty.value);
+  if (!Number.isInteger(qty) || qty <= 0) {
+    showToast("Quantity must be a positive whole number.", "error");
+    return;
+  }
+  const existing = needCart.find(
+    (entry) => entry.item === needItem.value && entry.size === needSize.value
+  );
+  if (existing) {
+    existing.qty += qty;
+  } else {
+    needCart.push({ item: needItem.value, size: needSize.value, qty });
+  }
+  renderNeedCart();
+});
+
 needForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
-    await postNeed(session.id, needItem.value, needSize.value, Number(needQty.value));
-    showToast("Need posted.");
+    if (needCart.length > 0) {
+      await postNeedsBatch(needCart);
+      showToast(`Posted ${needCart.length} need items.`);
+      needCart = [];
+      renderNeedCart();
+    } else {
+      await postNeed(session.id, needItem.value, needSize.value, Number(needQty.value));
+      showToast("Need posted.");
+    }
     syncSizeOptions(needItem, needSize);
     await render();
   } catch (err) {
@@ -309,4 +365,5 @@ onDataChanged(() => {
 });
 
 syncSizeOptions(needItem, needSize);
+renderNeedCart();
 void render();

@@ -67,7 +67,11 @@
               </select>
               <input id="need-qty" type="number" min="1" value="5" aria-label="Quantity" />
             </div>
-            <button type="submit" class="btn btn-primary" style="width: 100%;">Post need</button>
+            <div class="row-wrap" style="margin-top: 0;">
+              <button id="need-add-cart-btn" type="button" class="btn btn-secondary" style="flex: 1;">Add to need</button>
+              <button id="need-submit-btn" type="submit" class="btn btn-primary" style="flex: 1;">Post need</button>
+            </div>
+            <div id="need-cart-list" class="cart-list" aria-live="polite"></div>
           </form>
         </section>
       </div>

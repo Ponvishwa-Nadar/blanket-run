@@ -262,6 +262,14 @@ export async function claim(lotId, needId, qty, idempotencyKey) {
   });
 }
 
+export async function claimBundle(items, idempotencyKey) {
+  return apiFetch("/claims", {
+    method: "POST",
+    body: JSON.stringify({ items }),
+    headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {},
+  });
+}
+
 export async function cancelClaim(claimId) {
   return apiFetch(`/claims/${encodeURIComponent(claimId)}/cancel`, {
     method: "POST",
@@ -312,10 +320,24 @@ export async function addStock(_pointId, item, size, qty) {
   });
 }
 
+export async function addStockBatch(items) {
+  return apiFetch("/stock", {
+    method: "POST",
+    body: JSON.stringify({ items }),
+  });
+}
+
 export async function postNeed(_shelterId, item, size, qty) {
   return apiFetch("/needs", {
     method: "POST",
     body: JSON.stringify({ item, size, qty }),
+  });
+}
+
+export async function postNeedsBatch(items) {
+  return apiFetch("/needs", {
+    method: "POST",
+    body: JSON.stringify({ items }),
   });
 }
 

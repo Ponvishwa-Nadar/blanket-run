@@ -3,6 +3,7 @@ import {
   clearSession,
   getPointData,
   addStock,
+  addStockBatch,
   markPickedUp,
   cancelClaim,
   confirmReturn,
@@ -29,8 +30,12 @@ const stockForm = document.getElementById("stock-form");
 const stockItem = document.getElementById("stock-item");
 const stockSize = document.getElementById("stock-size");
 const stockQty = document.getElementById("stock-qty");
+const stockAddCartBtn = document.getElementById("stock-add-cart-btn");
+const stockSubmitBtn = document.getElementById("stock-submit-btn");
+const stockCartList = document.getElementById("stock-cart-list");
 const stockList = document.getElementById("stock-list");
 const claimsList = document.getElementById("claims-list");
+const otherPointsList = document.getElementById("other-points-list");
 const toastEl = document.getElementById("toast");
 
 const session = getSession();
@@ -41,6 +46,7 @@ if (!session || session.role !== "point") {
 let toastTimer = null;
 let expiryTimer = null;
 const expiryRefreshAttempts = new Set();
+let stockCart = [];
 
 function showToast(message, type = "success") {
   toastEl.textContent = message;
@@ -56,6 +62,33 @@ function el(tag, className, text) {
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
+}
+
+function renderStockCart() {
+  stockCartList.replaceChildren();
+  stockSubmitBtn.textContent =
+    stockCart.length > 0
+      ? `Submit all (${stockCart.length} ${stockCart.length === 1 ? "line" : "lines"})`
+      : "Add stock";
+
+  for (let i = 0; i < stockCart.length; i += 1) {
+    const entry = stockCart[i];
+    const row = el("div", "cart-row");
+    const label = document.createElement("span");
+    label.appendChild(el("strong", "", `${entry.qty}× `));
+    label.appendChild(
+      document.createTextNode(`${entry.item} (${entry.size})`)
+    );
+    const removeBtn = el("button", "btn btn-danger cart-remove-btn", "Remove");
+    removeBtn.type = "button";
+    removeBtn.addEventListener("click", () => {
+      stockCart.splice(i, 1);
+      renderStockCart();
+    });
+    row.appendChild(label);
+    row.appendChild(removeBtn);
+    stockCartList.appendChild(row);
+  }
 }
 
 function stopExpiryTimer() {
@@ -125,14 +158,42 @@ async function render() {
   try {
     const data = await getPointData(session.id);
     if (generation !== renderGeneration) return;
-    organisationMap.updateMarkers([
-      { kind: "point", label: data.point.name, location: data.point.location },
-    ]);
-    if (validLocation(data.point.location)) {
-      organisationMap.fit([[data.point.location.longitude, data.point.location.latitude]]);
+
+    const ownStockLines =
+      data.lots.length > 0
+        ? data.lots.map((l) => `${l.available}× ${l.item} (${l.size})`)
+        : ["No available stock"];
+    const markers = [
+      {
+        kind: "point",
+        label: `${data.point.name} (Your hub)`,
+        location: data.point.location,
+        details: ownStockLines,
+      },
+    ];
+    const otherPoints = Array.isArray(data.otherPoints) ? data.otherPoints : [];
+    for (const other of otherPoints) {
+      const otherLines =
+        Array.isArray(other.lots) && other.lots.length > 0
+          ? other.lots.map((l) => `${l.available}× ${l.item} (${l.size})`)
+          : ["No available stock"];
+      markers.push({
+        kind: "other-point",
+        label: other.name,
+        location: other.location,
+        details: otherLines,
+      });
+    }
+    organisationMap.updateMarkers(markers);
+    const validCoords = markers
+      .filter((m) => validLocation(m.location))
+      .map((m) => [m.location.longitude, m.location.latitude]);
+    if (validCoords.length > 0) {
+      organisationMap.fit(validCoords);
     } else {
       document.getElementById("map-status").textContent = "Location unavailable";
     }
+
     subtitleEl.replaceChildren(
       el("span", "courier-dot"),
       el("span", "", data.point.name)
@@ -286,6 +347,49 @@ async function render() {
         claimsList.appendChild(card);
       }
     }
+
+    if (otherPointsList) {
+      otherPointsList.replaceChildren();
+      if (otherPoints.length === 0) {
+        otherPointsList.appendChild(
+          el("div", "card empty", "No other collection points found.")
+        );
+      } else {
+        for (const other of otherPoints) {
+          const card = el("article", "card");
+          const header = el("div", "parcel-top");
+          const left = document.createElement("div");
+          left.appendChild(el("span", "waybill-id", `HUB ${other.id}`));
+          left.appendChild(el("h3", "card-title", other.name));
+          header.appendChild(left);
+          header.appendChild(
+            el(
+              "span",
+              validLocation(other.location) ? "stamp stamp-OPEN" : "stamp stamp-RELEASED",
+              validLocation(other.location) ? "On map" : "No coordinates"
+            )
+          );
+          card.appendChild(header);
+
+          if (!Array.isArray(other.lots) || other.lots.length === 0) {
+            card.appendChild(el("p", "meta", "No available stock right now."));
+          } else {
+            const list = el("div", "bundle-items-list");
+            for (const lot of other.lots) {
+              const chip = el("span", "bundle-item-chip");
+              chip.appendChild(el("strong", "", `${lot.available}×`));
+              chip.appendChild(
+                document.createTextNode(`${lot.item} (${lot.size})`)
+              );
+              list.appendChild(chip);
+            }
+            card.appendChild(list);
+          }
+          otherPointsList.appendChild(card);
+        }
+      }
+    }
+
     startExpiryCountdowns(countdowns);
   } catch (err) {
     showToast(err.message, "error");
@@ -296,11 +400,35 @@ stockItem.addEventListener("change", () => {
   syncSizeOptions(stockItem, stockSize);
 });
 
+stockAddCartBtn.addEventListener("click", () => {
+  const qty = Number(stockQty.value);
+  if (!Number.isInteger(qty) || qty <= 0) {
+    showToast("Quantity must be a positive whole number.", "error");
+    return;
+  }
+  const existing = stockCart.find(
+    (entry) => entry.item === stockItem.value && entry.size === stockSize.value
+  );
+  if (existing) {
+    existing.qty += qty;
+  } else {
+    stockCart.push({ item: stockItem.value, size: stockSize.value, qty });
+  }
+  renderStockCart();
+});
+
 stockForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
-    await addStock(session.id, stockItem.value, stockSize.value, Number(stockQty.value));
-    showToast("Stock added.");
+    if (stockCart.length > 0) {
+      await addStockBatch(stockCart);
+      showToast(`Added ${stockCart.length} stock entries.`);
+      stockCart = [];
+      renderStockCart();
+    } else {
+      await addStock(session.id, stockItem.value, stockSize.value, Number(stockQty.value));
+      showToast("Stock added.");
+    }
     syncSizeOptions(stockItem, stockSize);
     await render();
   } catch (err) {
@@ -319,4 +447,5 @@ onDataChanged(() => {
 });
 
 syncSizeOptions(stockItem, stockSize);
+renderStockCart();
 void render();

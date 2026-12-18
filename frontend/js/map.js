@@ -82,15 +82,43 @@ export function createMap(container, status) {
     markers = [];
   }
 
+  function buildPopupContent(item) {
+    const wrap = document.createElement("div");
+    const title = document.createElement("strong");
+    title.textContent = item.label || "Location";
+    title.style.display = "block";
+    wrap.appendChild(title);
+    if (Array.isArray(item.details) && item.details.length > 0) {
+      for (const line of item.details) {
+        const row = document.createElement("div");
+        row.textContent = String(line);
+        row.style.fontSize = "0.78rem";
+        row.style.fontWeight = "500";
+        row.style.color = "#5e6660";
+        row.style.marginTop = "2px";
+        wrap.appendChild(row);
+      }
+    }
+    return wrap;
+  }
+
   function updateMarkers(items) {
     clearMarkers();
     if (!map) return;
     for (const item of items) {
       if (!validLocation(item.location)) continue;
       const element = document.createElement("div");
-      element.className = `map-marker map-marker-${item.kind === "shelter" ? "shelter" : "point"}`;
+      const kindClass =
+        item.kind === "shelter"
+          ? "shelter"
+          : item.kind === "other-point"
+          ? "other-point"
+          : "point";
+      element.className = `map-marker map-marker-${kindClass}`;
       element.setAttribute("aria-label", item.label || item.kind);
-      const popup = new window.maplibregl.Popup({ offset: 18 }).setText(item.label || "Location");
+      const popup = new window.maplibregl.Popup({ offset: 18 }).setDOMContent(
+        buildPopupContent(item)
+      );
       markers.push(
         new window.maplibregl.Marker({ element })
           .setLngLat([item.location.longitude, item.location.latitude])
