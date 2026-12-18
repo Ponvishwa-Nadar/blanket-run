@@ -1,0 +1,361 @@
+:root {
+  --bg: #faf8f5;
+  --card: #ffffff;
+  --navy: #1b2a4a;
+  --muted: #5a6782;
+  --border: #e4dfd6;
+  --accent: #e06d2b;
+  --accent-dark: #c5581b;
+  --danger: #b42318;
+  --danger-bg: #fef3f2;
+  --danger-border: #fecdca;
+  --success: #067647;
+  --success-bg: #ecfdf3;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--navy);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.45;
+}
+
+.page {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.topbar h1 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+.subtitle {
+  margin: 2px 0 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.topbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px;
+  margin-bottom: 12px;
+}
+
+.card-title {
+  margin: 0 0 4px;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.meta {
+  font-size: 0.875rem;
+  color: var(--muted);
+  margin: 2px 0;
+}
+
+.stats-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  background: var(--bg);
+  border-radius: 10px;
+  font-size: 0.9rem;
+}
+
+.stat strong {
+  display: block;
+  font-size: 1.05rem;
+}
+
+.section-title {
+  margin: 20px 0 10px;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+button,
+.btn,
+input,
+select {
+  min-height: 44px;
+  font-size: 1rem;
+  font-family: inherit;
+  border-radius: 10px;
+}
+
+input,
+select {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  color: var(--navy);
+}
+
+button,
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 16px;
+  border: 1px solid transparent;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.btn-primary:hover {
+  background: var(--accent-dark);
+}
+
+.btn-secondary {
+  background: #ffffff;
+  color: var(--navy);
+  border-color: var(--border);
+}
+
+.btn-danger {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border-color: var(--danger-border);
+}
+
+.btn-role {
+  width: 100%;
+  justify-content: space-between;
+  background: var(--card);
+  color: var(--navy);
+  border: 1px solid var(--border);
+  padding: 14px 16px;
+  text-align: left;
+}
+
+.btn-role.active {
+  border-color: var(--accent);
+  background: #fff6f0;
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.row-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.qty-input {
+  width: 88px;
+  flex: 0 0 88px;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 90px;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+@media (max-width: 440px) {
+  .form-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.tab-btn {
+  background: #efeae2;
+  color: var(--navy);
+}
+
+.tab-btn.active {
+  background: var(--navy);
+  color: #ffffff;
+}
+
+.badge {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.badge-CLAIMED,
+.badge-OPEN {
+  background: #fff1e6;
+  color: #b54708;
+}
+
+.badge-PICKED_UP,
+.badge-RETURNING {
+  background: #eef4ff;
+  color: #1d4ed8;
+}
+
+.badge-DELIVERED,
+.badge-RETURNED {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.badge-NEEDS_REROUTE {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.badge-RELEASED,
+.badge-EXPIRED,
+.badge-CANCELLED {
+  background: #f2f4f7;
+  color: #475467;
+}
+
+.banner-danger {
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+  border-radius: 10px;
+  padding: 12px;
+  margin: 10px 0;
+  font-weight: 600;
+}
+
+.reroute-option {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  background: #ffffff;
+  border: 1px solid var(--danger-border);
+  border-radius: 10px;
+  padding: 10px;
+  margin-top: 8px;
+  color: var(--navy);
+  font-weight: 400;
+}
+
+.empty {
+  text-align: center;
+  padding: 24px 16px;
+  color: var(--muted);
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 32px);
+  padding: 12px 16px;
+  border-radius: 12px;
+  font-size: 0.925rem;
+  font-weight: 600;
+  z-index: 100;
+  box-shadow: 0 8px 24px rgba(27, 42, 74, 0.18);
+  display: none;
+}
+
+.toast.show {
+  display: block;
+}
+
+.toast.success {
+  background: var(--navy);
+  color: #ffffff;
+}
+
+.toast.error {
+  background: var(--danger);
+  color: #ffffff;
+}
+
+.login-message {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--danger-border);
+  border-radius: 10px;
+  background: #fff7f7;
+  color: var(--danger);
+  font-size: 0.925rem;
+}
+
+.card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.hidden {
+  display: none;
+}
+
+.filter-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.filter-full {
+  grid-column: 1 / -1;
+}
+
+.filter-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.location-map { width: 100%; height: 360px; border-radius: 10px; overflow: hidden; background: #e8edf2; }
+.map-marker { width: 22px; height: 22px; border: 3px solid white; border-radius: 50%; box-shadow: 0 1px 5px #3339; }
+.map-marker-point { background: #275ec2; }
+.map-marker-shelter { background: #c04442; }
+@media (max-width: 600px) { .location-map { height: 260px; } }

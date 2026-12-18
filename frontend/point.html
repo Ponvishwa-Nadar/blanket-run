@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Blanket Run - Collection Point</title>
+  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.css" />
+  <script src="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.js" defer></script>
+  <script src="./js/map-config.js" defer></script>
+</head>
+<body>
+  <main class="page">
+    <header class="topbar">
+      <div>
+        <h1>Collection point</h1>
+        <p id="point-subtitle" class="subtitle"></p>
+      </div>
+      <div class="topbar-actions">
+        <a id="switch-role-link" href="./index.html" class="btn btn-secondary">Switch role</a>
+      </div>
+    </header>
+
+    <section class="card"><h2 class="card-title">Your collection point</h2><p id="map-status" class="meta" role="status"></p><div id="organisation-map" class="location-map" aria-label="Collection point location"></div></section>
+    <section class="card">
+      <h2 class="card-title">Add donated stock</h2>
+      <form id="stock-form">
+        <div class="form-grid">
+          <select id="stock-item" aria-label="Item">
+            <option value="blanket">blanket</option>
+            <option value="jacket">jacket</option>
+          </select>
+          <select id="stock-size" aria-label="Size">
+            <option value="one-size">one-size</option>
+          </select>
+          <input id="stock-qty" type="number" min="1" value="5" aria-label="Quantity" />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width: 100%;">Add stock</button>
+      </form>
+    </section>
+
+    <h2 class="section-title">Stock at this point</h2>
+    <section id="stock-list"></section>
+
+    <h2 class="section-title">Claims from this point</h2>
+    <section id="claims-list"></section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="./js/point.js"></script>
+</body>
+</html>
+

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Blanket Run - Shelter</title>
+  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.css" />
+  <script src="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.js" defer></script>
+  <script src="./js/map-config.js" defer></script>
+</head>
+<body>
+  <main class="page">
+    <header class="topbar">
+      <div>
+        <h1>Shelter</h1>
+        <p id="shelter-subtitle" class="subtitle"></p>
+      </div>
+      <div class="topbar-actions">
+        <a id="switch-role-link" href="./index.html" class="btn btn-secondary">Switch role</a>
+      </div>
+    </header>
+
+    <section class="card"><h2 class="card-title">Your shelter</h2><p id="map-status" class="meta" role="status"></p><div id="organisation-map" class="location-map" aria-label="Shelter location"></div></section>
+    <section class="card">
+      <h2 class="card-title">Post a need</h2>
+      <form id="need-form">
+        <div class="form-grid">
+          <select id="need-item" aria-label="Item">
+            <option value="blanket">blanket</option>
+            <option value="jacket">jacket</option>
+          </select>
+          <select id="need-size" aria-label="Size">
+            <option value="one-size">one-size</option>
+          </select>
+          <input id="need-qty" type="number" min="1" value="5" aria-label="Quantity" />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width: 100%;">Post need</button>
+      </form>
+    </section>
+
+    <h2 class="section-title">My needs</h2>
+    <section id="needs-list"></section>
+
+    <h2 class="section-title">Incoming deliveries</h2>
+    <section id="deliveries-list"></section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="./js/shelter.js"></script>
+</body>
+</html>
+

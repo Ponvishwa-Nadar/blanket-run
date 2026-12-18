@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Blanket Run - Volunteer</title>
+  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.css" />
+  <script src="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.js" defer></script>
+  <script src="./js/map-config.js" defer></script>
+</head>
+<body>
+  <main class="page">
+    <header class="topbar">
+      <div>
+        <h1>Volunteer</h1>
+        <p id="volunteer-subtitle" class="subtitle"></p>
+      </div>
+      <div class="topbar-actions">
+        <a id="switch-role-link" href="./index.html" class="btn btn-secondary">Switch role</a>
+      </div>
+    </header>
+
+    <nav class="tabs" aria-label="Volunteer views">
+      <button id="tab-available" type="button" class="tab-btn active">Available</button>
+      <button id="tab-pickups" type="button" class="tab-btn">My pickups</button>
+    </nav>
+
+    <section id="panel-available">
+      <div class="card">
+        <div class="filter-grid">
+          <select id="avail-sort" aria-label="Sort available deliveries"><option value="">Default order</option><option value="distance">Nearest straight-line distance</option></select>
+          <select id="avail-filter-item" aria-label="Filter by item">
+            <option value="">All items</option>
+            <option value="blanket">blanket</option>
+            <option value="jacket">jacket</option>
+          </select>
+          <select id="avail-filter-size" aria-label="Filter by size">
+            <option value="">All sizes</option>
+            <option value="one-size">one-size</option>
+            <option value="child">child</option>
+            <option value="adult-S">adult-S</option>
+            <option value="adult-M">adult-M</option>
+            <option value="adult-L">adult-L</option>
+          </select>
+          <input
+            id="avail-filter-location"
+            class="filter-full"
+            type="search"
+            placeholder="Location (area, shelter, or pickup point)"
+            aria-label="Filter by location"
+          />
+          <input
+            id="avail-filter-min-qty"
+            type="number"
+            min="1"
+            placeholder="Min qty"
+            aria-label="Minimum delivery quantity"
+          />
+          <input
+            id="avail-filter-max-qty"
+            type="number"
+            min="1"
+            placeholder="Max qty"
+            aria-label="Maximum delivery quantity"
+          />
+        </div>
+        <div class="filter-footer">
+          <span id="avail-filter-count" class="meta"></span>
+          <button id="avail-filter-clear" type="button" class="btn btn-secondary">Clear filters</button>
+        </div>
+      </div>
+      <div id="available-list"></div>
+    </section>
+
+    <section id="panel-pickups" class="hidden">
+      <section class="card" aria-label="Selected delivery map">
+        <h2 class="card-title">Pickup-to-shelter route</h2>
+        <p class="meta">Select an active claim below. This does not track your location.</p>
+        <p id="map-status" class="meta" role="status">Select a claim to view its route.</p>
+        <div id="delivery-map" class="location-map" aria-label="Selected delivery map"></div>
+        <p id="route-details" class="meta" aria-live="polite"></p>
+      </section>
+      <div class="card">
+        <div class="filter-grid">
+          <select id="pickup-filter-status" aria-label="Filter by status">
+            <option value="">All statuses</option>
+            <option value="CLAIMED">CLAIMED</option>
+            <option value="PICKED_UP">PICKED UP</option>
+            <option value="NEEDS_REROUTE">NEEDS REROUTE</option>
+            <option value="RETURNING">RETURNING</option>
+            <option value="DELIVERED">DELIVERED</option>
+            <option value="RETURNED">RETURNED</option>
+            <option value="RELEASED">RELEASED</option>
+            <option value="EXPIRED">EXPIRED</option>
+          </select>
+          <select id="pickup-filter-item" aria-label="Filter claims by item">
+            <option value="">All items</option>
+            <option value="blanket">blanket</option>
+            <option value="jacket">jacket</option>
+          </select>
+          <input
+            id="pickup-filter-location"
+            class="filter-full"
+            type="search"
+            placeholder="Location (area, shelter, or pickup point)"
+            aria-label="Filter claims by location"
+          />
+          <input
+            id="pickup-filter-min-qty"
+            type="number"
+            min="1"
+            placeholder="Min qty"
+            aria-label="Minimum claim quantity"
+          />
+          <input
+            id="pickup-filter-max-qty"
+            type="number"
+            min="1"
+            placeholder="Max qty"
+            aria-label="Maximum claim quantity"
+          />
+        </div>
+        <div class="filter-footer">
+          <span id="pickup-filter-count" class="meta"></span>
+          <button id="pickup-filter-clear" type="button" class="btn btn-secondary">Clear filters</button>
+        </div>
+      </div>
+      <div id="pickups-list"></div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="./js/volunteer.js"></script>
+</body>
+</html>

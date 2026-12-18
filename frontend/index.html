@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Blanket Run - Sign In</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <main class="page">
+    <header class="topbar">
+      <div>
+        <h1>Blanket Run</h1>
+        <p class="subtitle">Sign in with your demo account</p>
+      </div>
+    </header>
+
+    <section class="card">
+      <form id="login-form" novalidate>
+        <label for="email-input" class="meta" style="display: block; margin-bottom: 6px;">Email</label>
+        <input
+          id="email-input"
+          name="email"
+          type="email"
+          autocomplete="username"
+          placeholder="rahul@blanketrun.demo"
+          required
+          style="margin-bottom: 12px;"
+        />
+
+        <label for="password-input" class="meta" style="display: block; margin-bottom: 6px;">Password</label>
+        <input
+          id="password-input"
+          name="password"
+          type="password"
+          autocomplete="current-password"
+          placeholder="Demo password"
+          required
+          style="margin-bottom: 14px;"
+        />
+
+        <button id="login-btn" type="submit" class="btn btn-primary" style="width: 100%;">
+          Sign in
+        </button>
+        <p id="login-message" class="login-message" role="alert" aria-live="assertive" hidden></p>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">Demo accounts</h2>
+      <p class="meta">Use the demo password supplied by the deployment owner. It is selected when the demo accounts are seeded and is not shown here.</p>
+      <p class="meta">Volunteers: rahul@blanketrun.demo, priya@blanketrun.demo</p>
+      <p class="meta">Collection points: college@blanketrun.demo, greenpark@blanketrun.demo</p>
+      <p class="meta">Shelters: asha@blanketrun.demo, sneha@blanketrun.demo, aadhar@blanketrun.demo</p>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const form = document.getElementById("login-form");
+    const emailInput = document.getElementById("email-input");
+    const passwordInput = document.getElementById("password-input");
+    const loginBtn = document.getElementById("login-btn");
+    const loginMessage = document.getElementById("login-message");
+    const initialButtonText = loginBtn.textContent.trim();
+    const roleRoutes = {
+      volunteer: "./volunteer.html",
+      point: "./point.html",
+      shelter: "./shelter.html",
+    };
+    let submitting = false;
+
+    function showMessage(message) {
+      loginMessage.textContent = message;
+      loginMessage.hidden = false;
+    }
+
+    function setSubmitting(value) {
+      submitting = value;
+      form.setAttribute("aria-busy", String(value));
+      loginBtn.disabled = value;
+      loginBtn.textContent = value ? "Signing in..." : initialButtonText;
+    }
+
+    function roleRoute(user) {
+      return user && Object.prototype.hasOwnProperty.call(roleRoutes, user.role)
+        ? roleRoutes[user.role]
+        : null;
+    }
+
+    const apiPromise = import("./js/api.js").catch((error) => {
+      console.error("Sign-in client could not be loaded.", {
+        name: error && error.name ? error.name : "Error",
+      });
+      return null;
+    });
+
+    apiPromise.then((api) => {
+      if (!api) {
+        showMessage("The sign-in application could not load its API configuration. Refresh the page or contact the deployment owner.");
+        return;
+      }
+
+      const configurationError = api.getApiConfigurationError();
+      if (configurationError) showMessage(configurationError);
+
+      const existing = api.getSession();
+      const route = roleRoute(existing);
+      if (route) window.location.assign(route);
+    });
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (submitting) return;
+
+      const email = emailInput.value.trim();
+      const password = passwordInput.value;
+      if (!email || !password) {
+        showMessage("Enter both your email and password.");
+        return;
+      }
+
+      loginMessage.hidden = true;
+      setSubmitting(true);
+      try {
+        const api = await apiPromise;
+        if (!api) {
+          showMessage("The sign-in application could not load its API configuration. Refresh the page or contact the deployment owner.");
+          return;
+        }
+
+        const user = await api.login(email, password);
+        const route = roleRoute(user);
+        if (!route) {
+          throw Object.assign(new Error("The sign-in service returned an unsupported account role."), {
+            code: "INVALID_AUTH_RESPONSE",
+          });
+        }
+        window.location.assign(route);
+      } catch (error) {
+        const code = error && error.code ? error.code : "UNEXPECTED";
+        const status = error && Number.isInteger(error.status) ? error.status : null;
+        console.warn("Sign-in attempt failed.", { code, status });
+        showMessage(
+          error && typeof error.message === "string"
+            ? error.message
+            : "Sign-in could not be completed. Please try again or contact the deployment owner."
+        );
+      } finally {
+        setSubmitting(false);
+      }
+    });
+  </script>
+</body>
+</html>

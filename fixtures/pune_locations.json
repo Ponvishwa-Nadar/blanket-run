@@ -1,0 +1,16 @@
+[
+  {"id":"CP-1","name":"Fergusson College Gate","role":"point","area":"Shivajinagar / FC Road","latitude":18.5225,"longitude":73.8415,"source":"illustrative-pune-demo"},
+  {"id":"CP-2","name":"Phoenix Marketcity Hub","role":"point","area":"Viman Nagar","latitude":18.5621,"longitude":73.9167,"source":"illustrative-pune-demo"},
+  {"id":"CP-3","name":"Kothrud Stand Hub","role":"point","area":"Kothrud","latitude":18.5074,"longitude":73.8077,"source":"illustrative-pune-demo"},
+  {"id":"CP-4","name":"Magarpatta Main Gate","role":"point","area":"Hadapsar","latitude":18.5158,"longitude":73.9272,"source":"illustrative-pune-demo"},
+  {"id":"CP-5","name":"Aundh Parihar Chowk","role":"point","area":"Aundh","latitude":18.5590,"longitude":73.8078,"source":"illustrative-pune-demo"},
+  {"id":"CP-6","name":"Koregaon Park Lane 7","role":"point","area":"Koregaon Park","latitude":18.5362,"longitude":73.8939,"source":"illustrative-pune-demo"},
+  {"id":"CP-7","name":"Katraj Dairy Chowk","role":"point","area":"Katraj","latitude":18.4529,"longitude":73.8652,"source":"illustrative-pune-demo"},
+  {"id":"SH-1","name":"Asha Night Shelter","role":"shelter","area":"Swargate","latitude":18.5018,"longitude":73.8636,"source":"illustrative-pune-demo"},
+  {"id":"SH-2","name":"Sneha Seva Kendra","role":"shelter","area":"Pune Station / Camp","latitude":18.5289,"longitude":73.8744,"source":"illustrative-pune-demo"},
+  {"id":"SH-3","name":"Aadhar Care Home","role":"shelter","area":"Deccan Gymkhana","latitude":18.5167,"longitude":73.8419,"source":"illustrative-pune-demo"},
+  {"id":"SH-4","name":"Navjeevan Shelter","role":"shelter","area":"Yerwada","latitude":18.5529,"longitude":73.8797,"source":"illustrative-pune-demo"},
+  {"id":"SH-5","name":"Sahara Community Hall","role":"shelter","area":"Wakad","latitude":18.5987,"longitude":73.7688,"source":"illustrative-pune-demo"},
+  {"id":"SH-6","name":"Umeed Relief Center","role":"shelter","area":"Baner","latitude":18.5596,"longitude":73.7868,"source":"illustrative-pune-demo"},
+  {"id":"SH-7","name":"Karuna Ashram","role":"shelter","area":"Bibwewadi","latitude":18.4774,"longitude":73.8659,"source":"illustrative-pune-demo"}
+]
