@@ -205,3 +205,26 @@ If `vishwa/backend-reliability` is already deployed, you only need to apply the 
    python -c "import pathlib, zipfile; root = pathlib.Path('frontend'); z = zipfile.ZipFile('frontend.zip', 'w', zipfile.ZIP_DEFLATED); [z.write(p, p.relative_to(root).as_posix()) for p in root.rglob('*') if p.is_file() and p.name != 'terraform.tfstate']; z.close()"
    ```
    Upload `aws/frontend.zip` to the existing Amplify app (no Amplify URL or CORS changes needed).
+# Pickup-based delivery ETA handoff
+
+Pickup records UTC epoch seconds atomically; a best-effort synchronous road
+route runs after commit. A conditional transaction stores per-claim distance,
+duration, arrival, calculation time, destination, source and pickup version,
+checking the claim, need, lot and both organisation locations. The shelter
+response exposes nullable estimate fields and never requests a route on read.
+Reroute, return, delivery, version changes, or changed canonical coordinates
+suppress an obsolete active estimate. Missing locations and routing failures
+leave pickup successful and the ETA unavailable. The authenticated receiving
+shelter can use `POST /claims/{id}/eta/retry`; an atomic per-claim reservation
+enforces a 60-second cooldown and prevents competing retries. The server derives
+both coordinates, preserves the pickup time, and rejects legacy claims without
+pickup provenance and claims rerouted after pickup. Existing valid estimates are
+not replaced. The shelter dashboard exposes this action only when eligible.
+The synchronous route may add bounded latency. Terraform grants
+`dynamodb:ConditionCheckItem` on users, lots and needs; apply this IAM change
+and the protected retry API route through the normal deployment process. Verify deployed IAM, real routing, pickup
+latency and realtime dashboard refresh after deployment.
+
+Estimates describe travel from the pickup point, not live GPS. Future grouped
+requests must display estimates per claim, and future navigation must use a new
+source and an authorized current origin rather than reusing pickup coordinates.

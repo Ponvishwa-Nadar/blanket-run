@@ -708,6 +708,31 @@ def handle_get_point(event: dict) -> dict:
     )
 
 
+def _valid_delivery_estimate(claim, lot, shelter_id, locations):
+    estimate = claim.get("deliveryEstimate")
+    if not (isinstance(estimate, dict) and claim.get("status") == "PICKED_UP"
+            and estimate.get("needId") == claim.get("needId")
+            and estimate.get("destinationId") == shelter_id
+            and estimate.get("pointId") == lot.get("pointId")
+            and int(claim.get("version", 0)) == int(estimate.get("pickupClaimVersion", -2)) + 1
+            and coordinates(estimate.get("originLocation")) == locations.get(lot.get("pointId"))
+            and coordinates(estimate.get("destinationLocation")) == locations.get(shelter_id)
+            and locations.get(shelter_id) is not None and locations.get(lot.get("pointId")) is not None):
+        return None
+    return estimate
+
+
+def _eta_retry_eligible(claim, lot, shelter_id):
+    return (claim.get("status") == "PICKED_UP"
+            and _integer_epoch(claim.get("pickedUpAt")) is not None
+            and claim.get("pickupNeedId") == claim.get("needId")
+            and bool(claim.get("pickupNeedId"))
+            and claim.get("pickupPointId") == lot.get("pointId")
+            and bool(claim.get("pickupPointId"))
+            and claim.get("pickupShelterId") == shelter_id
+            and bool(shelter_id))
+
+
 def handle_get_shelter(event: dict) -> dict:
     user = _get_user(event)
     if not user or user.get("role") != "shelter":
@@ -752,9 +777,14 @@ def handle_get_shelter(event: dict) -> dict:
     ]
     deliveries.sort(key=lambda c: c.get("createdAt", ""), reverse=True)
 
+    locations = _organisation_locations()
     formatted_deliveries = []
     for c in deliveries:
         lot = lots_by_id.get(c.get("lotId"), {})
+        estimate = _valid_delivery_estimate(c, lot, shelter_id, locations)
+        public_estimate = ({k: estimate.get(k) for k in (
+            "source", "destinationId", "distanceMeters", "durationSeconds", "estimatedArrivalAt", "calculatedAt"
+        )} if estimate else None)
         formatted_deliveries.append(
             {
                 "id": c["id"],
@@ -765,13 +795,18 @@ def handle_get_shelter(event: dict) -> dict:
                 "size": lot.get("size", ""),
                 "volunteerName": c.get("volunteerName", ""),
                 "volunteerPhone": c.get("volunteerPhone", ""),
+                "collectionPointName": lot.get("pointName", ""),
+                "pickedUpAt": c.get("pickedUpAt"),
+                "deliveredAt": c.get("deliveredAt"),
+                "deliveryEstimate": public_estimate,
+                "etaRetryEligible": estimate is None and _eta_retry_eligible(c, lot, shelter_id),
             }
         )
 
     return response(
         200,
         {
-            "shelter": {"id": shelter_id, "name": user.get("name", shelter_id), "location": _organisation_locations().get(shelter_id)},
+            "shelter": {"id": shelter_id, "name": user.get("name", shelter_id), "location": locations.get(shelter_id)},
             "needs": shelter_needs,
             "deliveries": formatted_deliveries,
         },
@@ -1442,15 +1477,15 @@ def _backfill_legacy_claim_expiry(claim_id: str) -> tuple[dict | None, dict | No
     )
 
 
-def _claim_pickup_tx(claim: dict, now: int) -> dict:
+def _claim_pickup_tx(claim: dict, now: int, point_id: str | None = None, shelter_id: str | None = None) -> dict:
     expires_at = _integer_epoch(claim.get("expiresAt"))
     if expires_at is None:
         raise ValueError("Claim expiration must be materialized before pickup.")
-    return {
+    tx = {
         "Update": {
             "TableName": os.environ["CLAIMS_TABLE"],
             "Key": {"id": {"S": claim["id"]}},
-            "UpdateExpression": "SET #st = :picked_up, version = version + :one",
+            "UpdateExpression": "SET #st = :picked_up, pickedUpAt = :now, version = version + :one",
             "ConditionExpression": (
                 "version = :old_v AND #st = :claimed "
                 "AND #expires = :expiry AND #expires > :now"
@@ -1469,6 +1504,139 @@ def _claim_pickup_tx(claim: dict, now: int) -> dict:
             },
         }
     }
+    if point_id and shelter_id:
+        update = tx["Update"]
+        update["UpdateExpression"] += ", pickupNeedId = :pickup_need, pickupPointId = :pickup_point, pickupShelterId = :pickup_shelter"
+        update["ExpressionAttributeValues"].update({
+            ":pickup_need": {"S": claim["needId"]}, ":pickup_point": {"S": point_id},
+            ":pickup_shelter": {"S": shelter_id}
+        })
+    return tx
+
+
+def _calculate_delivery_estimate(claim: dict, lot: dict, picked_up_at: int) -> bool:
+    """Calculate once outside pickup and conditionally attach the result to the claim."""
+    from boto3.dynamodb.types import TypeSerializer
+
+    need = get_table(os.environ["NEEDS_TABLE"]).get_item(
+        Key={"id": claim["needId"]}, ConsistentRead=True
+    ).get("Item")
+    if not need:
+        return False
+    origin_id, destination_id = lot.get("pointId"), need.get("shelterId")
+    if claim.get("pickupShelterId") and claim["pickupShelterId"] != destination_id:
+        return False
+    users = _scan_all(get_table(os.environ["USERS_TABLE"]), ConsistentRead=True)
+    relevant = [u for u in users if u.get("entityId") in (origin_id, destination_id)
+                and u.get("role") in ("point", "shelter")]
+    origins = [u for u in relevant if u.get("entityId") == origin_id]
+    destinations = [u for u in relevant if u.get("entityId") == destination_id]
+    if len(origins) != 1 or len(destinations) != 1:
+        return False
+    origin, destination = origins[0], destinations[0]
+    if not origin.get("email") or not destination.get("email"):
+        return False
+    start, end = coordinates(origin.get("organisationLocation")), coordinates(destination.get("organisationLocation"))
+    if not start or not end:
+        return False
+    route = calculate_road_route(start, end)
+    serialize = TypeSerializer().serialize
+    estimate = {
+        "source": "pickup-based-estimate", "destinationId": destination_id,
+        "needId": claim["needId"], "pointId": origin_id,
+        "originLocation": origin["organisationLocation"],
+        "destinationLocation": destination["organisationLocation"],
+        "distanceMeters": route["distanceMeters"], "durationSeconds": route["durationSeconds"],
+        "estimatedArrivalAt": picked_up_at + route["durationSeconds"],
+        "calculatedAt": int(time.time()), "pickupClaimVersion": int(claim["version"]) + 1,
+    }
+    checks = []
+    for row in (origin, destination):
+        checks.append({"ConditionCheck": {
+            "TableName": os.environ["USERS_TABLE"], "Key": {"email": {"S": row["email"]}},
+            "ConditionExpression": "entityId = :entity AND #role = :role AND organisationLocation = :location",
+            "ExpressionAttributeNames": {"#role": "role"},
+            "ExpressionAttributeValues": {":entity": serialize(row["entityId"]),
+                                          ":role": serialize(row["role"]),
+                                          ":location": serialize(row["organisationLocation"])},
+        }})
+    checks.extend([
+        {"ConditionCheck": {"TableName": os.environ["NEEDS_TABLE"], "Key": {"id": {"S": need["id"]}},
+                            "ConditionExpression": "shelterId = :destination",
+                            "ExpressionAttributeValues": {":destination": {"S": destination_id}}}},
+        {"ConditionCheck": {"TableName": os.environ["LOTS_TABLE"], "Key": {"id": {"S": lot["id"]}},
+                            "ConditionExpression": "pointId = :point",
+                            "ExpressionAttributeValues": {":point": {"S": origin_id}}}},
+        {"Update": {"TableName": os.environ["CLAIMS_TABLE"], "Key": {"id": {"S": claim["id"]}},
+                    "UpdateExpression": "SET deliveryEstimate = :estimate, version = version + :one",
+                    "ConditionExpression": "version = :version AND #st = :picked AND needId = :need AND lotId = :lot AND pickedUpAt = :pickup",
+                    "ExpressionAttributeNames": {"#st": "status"},
+                    "ExpressionAttributeValues": {":estimate": serialize(estimate), ":one": {"N": "1"},
+                        ":version": {"N": str(int(claim["version"]) + 1)}, ":picked": {"S": "PICKED_UP"},
+                        ":need": {"S": claim["needId"]}, ":lot": {"S": claim["lotId"]},
+                        ":pickup": {"N": str(picked_up_at)}}}},
+    ])
+    transact_write(checks)
+    return True
+
+
+def handle_retry_delivery_eta(event: dict) -> dict:
+    """Let the receiving shelter request a bounded, claim-scoped recovery."""
+    user = _get_user(event)
+    if not user or user.get("role") != "shelter":
+        return response(403, {"error": "Shelter role required."})
+    claim_id = (event.get("pathParameters") or {}).get("id")
+    if not claim_id:
+        return response(400, {"error": "Claim ID is required."})
+    claim = get_table(os.environ["CLAIMS_TABLE"]).get_item(
+        Key={"id": claim_id}, ConsistentRead=True
+    ).get("Item")
+    if not claim:
+        return response(404, {"error": "Claim not found."})
+    need = get_table(os.environ["NEEDS_TABLE"]).get_item(
+        Key={"id": claim["needId"]}, ConsistentRead=True
+    ).get("Item")
+    lot = get_table(os.environ["LOTS_TABLE"]).get_item(
+        Key={"id": claim["lotId"]}, ConsistentRead=True
+    ).get("Item")
+    if not need or need.get("shelterId") != user["entityId"]:
+        return response(403, {"error": "Not your shelter delivery."})
+    if not lot or not _eta_retry_eligible(claim, lot, user["entityId"]):
+        return response(409, {"error": "An estimate cannot be calculated for this delivery."})
+    if _valid_delivery_estimate(claim, lot, user["entityId"], _organisation_locations()):
+        return response(200, {"id": claim_id, "status": "available"})
+    now = int(time.time())
+    last_attempt = _integer_epoch(claim.get("etaRetryAt"))
+    if last_attempt is not None and now - last_attempt < 60:
+        return response(429, {"error": "Please wait before retrying the estimate."})
+    items = [
+        {"ConditionCheck": {"TableName": os.environ["NEEDS_TABLE"], "Key": {"id": {"S": need["id"]}},
+                            "ConditionExpression": "shelterId = :shelter",
+                            "ExpressionAttributeValues": {":shelter": {"S": user["entityId"]}}}},
+        {"ConditionCheck": {"TableName": os.environ["LOTS_TABLE"], "Key": {"id": {"S": lot["id"]}},
+                            "ConditionExpression": "pointId = :point",
+                            "ExpressionAttributeValues": {":point": {"S": lot["pointId"]}}}},
+        {"Update": {"TableName": os.environ["CLAIMS_TABLE"], "Key": {"id": {"S": claim_id}},
+                    "UpdateExpression": "SET etaRetryAt = :now, version = version + :one REMOVE deliveryEstimate",
+                    "ConditionExpression": "version = :version AND #st = :picked AND needId = :need AND lotId = :lot AND pickedUpAt = :pickup AND pickupNeedId = :need AND pickupPointId = :point AND pickupShelterId = :shelter AND (attribute_not_exists(etaRetryAt) OR etaRetryAt <= :cutoff)",
+                    "ExpressionAttributeNames": {"#st": "status"},
+                    "ExpressionAttributeValues": {":now": {"N": str(now)}, ":cutoff": {"N": str(now - 60)},
+                        ":one": {"N": "1"}, ":version": {"N": str(int(claim["version"]))},
+                        ":picked": {"S": "PICKED_UP"}, ":need": {"S": claim["needId"]},
+                        ":lot": {"S": claim["lotId"]}, ":pickup": {"N": str(int(claim["pickedUpAt"]))},
+                        ":point": {"S": lot["pointId"]}, ":shelter": {"S": user["entityId"]}}}},
+    ]
+    try:
+        transact_write(items)
+    except TransactionConflictError:
+        return response(409, {"error": "Delivery changed or an estimate is already being calculated. Refresh and try again."})
+    try:
+        if _calculate_delivery_estimate(claim, lot, int(claim["pickedUpAt"])):
+            return response(200, {"id": claim_id, "status": "available"})
+    except Exception:  # A committed retry reservation must return a sanitized error.
+        import logging
+        logging.getLogger(__name__).exception("Delivery ETA retry failed for claim %s", claim_id)
+    return response(503, {"error": "Estimate unavailable. Check organisation locations and retry after one minute."})
 
 
 def handle_cancel_claim(event: dict) -> dict:
@@ -1587,9 +1755,25 @@ def handle_mark_picked_up(event: dict) -> dict:
                 409, {"error": "This reservation has expired. The stock was released."}
             )
 
-    err = _run_tx([_claim_pickup_tx(claim, now)])
+    pickup_shelter = None
+    try:
+        pickup_need = get_table(os.environ["NEEDS_TABLE"]).get_item(
+            Key={"id": claim["needId"]}, ConsistentRead=True
+        ).get("Item")
+        pickup_shelter = pickup_need.get("shelterId") if pickup_need else None
+    except Exception:  # Missing provenance must not block pickup.
+        import logging
+        logging.getLogger(__name__).exception("Unable to resolve pickup destination for claim %s", claim_id)
+    err = _run_tx([_claim_pickup_tx(claim, now, lot.get("pointId"), pickup_shelter)])
     if err:
         return err
+    try:
+        if pickup_shelter:
+            _calculate_delivery_estimate({**claim, "pickupShelterId": pickup_shelter}, lot, now)
+    except Exception:
+        # The pickup is already committed; an estimate must never undo it.
+        import logging
+        logging.getLogger(__name__).exception("Delivery estimate unavailable for claim %s", claim_id)
     return response(200, {"id": claim_id, "status": "PICKED_UP"})
 
 
@@ -1618,7 +1802,10 @@ def handle_mark_delivered(event: dict) -> dict:
     if claim.get("status") != "PICKED_UP":
         return response(409, {"error": "Only PICKED_UP deliveries can be marked received."})
 
-    err = _run_tx([_claim_status_tx(claim_id, int(claim["version"]), "PICKED_UP", "DELIVERED")])
+    delivery_tx = _claim_status_tx(claim_id, int(claim["version"]), "PICKED_UP", "DELIVERED")
+    delivery_tx["Update"]["UpdateExpression"] += ", deliveredAt = :delivered_at"
+    delivery_tx["Update"]["ExpressionAttributeValues"][":delivered_at"] = {"N": str(int(time.time()))}
+    err = _run_tx([delivery_tx])
     if err:
         return err
     return response(200, {"id": claim_id, "status": "DELIVERED"})
@@ -1979,7 +2166,7 @@ def handle_reroute_claim(event: dict) -> dict:
             "Update": {
                 "TableName": os.environ["CLAIMS_TABLE"],
                 "Key": {"id": {"S": claim_id}},
-                "UpdateExpression": "SET needId = :new_need, #st = :picked, version = version + :one",
+                "UpdateExpression": "SET needId = :new_need, #st = :picked, version = version + :one REMOVE pickupNeedId, pickupPointId, pickupShelterId, deliveryEstimate",
                 "ConditionExpression": "version = :old_v AND #st = :reroute",
                 "ExpressionAttributeNames": {"#st": "status"},
                 "ExpressionAttributeValues": {
@@ -2181,6 +2368,7 @@ def handler(event: dict, _context) -> dict:
         "POST /claims": handle_post_claim,
         "POST /claims/{id}/cancel": handle_cancel_claim,
         "POST /claims/{id}/picked-up": handle_mark_picked_up,
+        "POST /claims/{id}/eta/retry": handle_retry_delivery_eta,
         "POST /claims/{id}/delivered": handle_mark_delivered,
         "GET /claims/{id}/reroute-options": handle_get_reroute_options,
         "GET /claims/{id}/route": handle_get_claim_route,

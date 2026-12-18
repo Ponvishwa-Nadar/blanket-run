@@ -168,3 +168,33 @@ See [LOCATION_DEPLOYMENT.md](./LOCATION_DEPLOYMENT.md) for the detailed Terrafor
 - Canonical location lookup uses a paginated, projected users-table scan on location-aware requests; its read cost and latency grow with the user table.
 - Claim expiration is lazy rather than scheduled. Offline tests do not prove live concurrency or deployed service behavior.
 - Registration and creation of additional demo organisations are future work, not part of the current implementation.
+# Delivery arrival estimates
+
+When a collection point confirms pickup, the server records `pickedUpAt` as UTC
+Unix seconds in the pickup transaction. After commit it makes a best-effort
+Amazon Location road-route request and stores a separate estimate on the claim.
+Distance is in meters, duration in seconds, and arrival is pickup time plus
+duration. Routing failures or missing coordinates do not reverse pickup; the
+bounded synchronous request can add several seconds to the pickup response.
+
+Shelter dashboard deliveries include nullable `pickedUpAt`, `deliveredAt`, and
+`deliveryEstimate` (source, destinationId, distanceMeters, durationSeconds,
+estimatedArrivalAt and calculatedAt), plus `collectionPointName`. Timestamps are
+UTC Unix seconds. The dashboard never calculates a route on refresh. Estimates
+are shown only while the claim, destination and canonical coordinates still match;
+rerouting or returning suppresses the original estimate. Legacy claims remain
+usable and display an unavailable estimate. The receiving shelter may explicitly
+retry through `POST /claims/{id}/eta/retry`. The request accepts no coordinates,
+uses the original pickup timestamp and is limited to one attempt per claim per
+minute. A conditional reservation prevents concurrent retries and stale writes.
+Only new claims with recorded pickup provenance qualify; legacy or post-pickup
+rerouted deliveries cannot safely use the original collection point as an origin.
+
+These are pickup-based estimates, not live tracking. They do not account for
+the volunteer's current position or subsequent delays. A future cart should show
+each transported claim separately, and a future navigation feature can introduce
+a different estimate source once it has an authorized current origin. After
+deployment, apply the protected API route and IAM condition-check changes, then
+verify routing access, pickup latency, recovery, the shelter display and
+realtime updates against real configured organisations and AWS Location; do not
+infer live behavior from offline tests.

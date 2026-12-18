@@ -37,6 +37,7 @@ locals {
     "POST /claims",
     "POST /claims/{id}/cancel",
     "POST /claims/{id}/picked-up",
+    "POST /claims/{id}/eta/retry",
     "POST /claims/{id}/delivered",
     "GET /claims/{id}/reroute-options",
     "GET /claims/{id}/route",
