@@ -8,10 +8,18 @@ import {
   confirmReturn,
   syncSizeOptions,
   onDataChanged,
+  pluralizeItem,
+  createSvgIcon,
+  createParcelStub,
+  createStampBadge,
+  createCallPill,
 } from "./api.js";
 import { createMap, validLocation } from "./map.js";
 
-const organisationMap = createMap(document.getElementById("organisation-map"), document.getElementById("map-status"));
+const organisationMap = createMap(
+  document.getElementById("organisation-map"),
+  document.getElementById("map-status")
+);
 window.addEventListener("blanket-session-cleared", () => organisationMap.destroy());
 let renderGeneration = 0;
 
@@ -63,6 +71,16 @@ function formatCountdown(seconds) {
   return `${minutes}:${String(remainder).padStart(2, "0")}`;
 }
 
+function renderCountdownText(target, remaining) {
+  const strong = el("strong", "", formatCountdown(remaining));
+  strong.style.fontFamily = "var(--mono)";
+  target.replaceChildren(
+    document.createTextNode("Hold expires in "),
+    strong,
+    document.createTextNode(". Confirm pickup before it expires.")
+  );
+}
+
 function startExpiryCountdowns(countdowns) {
   if (countdowns.length === 0) return;
 
@@ -80,14 +98,14 @@ function startExpiryCountdowns(countdowns) {
         }
       } else {
         hasPendingCountdown = true;
-        countdown.element.textContent = `Reservation expires in ${formatCountdown(remaining)}`;
+        renderCountdownText(countdown.element, remaining);
       }
     }
 
     if (shouldRefresh) {
       stopExpiryTimer();
-      void syncSizeOptions(stockItem, stockSize);
-render();
+      syncSizeOptions(stockItem, stockSize);
+      void render();
       return false;
     }
     return hasPendingCountdown;
@@ -107,10 +125,18 @@ async function render() {
   try {
     const data = await getPointData(session.id);
     if (generation !== renderGeneration) return;
-    organisationMap.updateMarkers([{ kind: "point", label: data.point.name, location: data.point.location }]);
-    if (validLocation(data.point.location)) organisationMap.fit([[data.point.location.longitude, data.point.location.latitude]]);
-    else document.getElementById("map-status").textContent = "Your location is unavailable.";
-    subtitleEl.textContent = data.point.name;
+    organisationMap.updateMarkers([
+      { kind: "point", label: data.point.name, location: data.point.location },
+    ]);
+    if (validLocation(data.point.location)) {
+      organisationMap.fit([[data.point.location.longitude, data.point.location.latitude]]);
+    } else {
+      document.getElementById("map-status").textContent = "Location unavailable";
+    }
+    subtitleEl.replaceChildren(
+      el("span", "courier-dot"),
+      el("span", "", data.point.name)
+    );
     const countdowns = [];
 
     stockList.replaceChildren();
@@ -118,13 +144,25 @@ async function render() {
       stockList.appendChild(el("div", "card empty", "No stock at this point yet."));
     } else {
       for (const lot of data.lots) {
-        const card = el("article", "card");
-        const row = el("div", "card-header");
-        const left = document.createElement("div");
-        left.appendChild(el("h3", "card-title", `${lot.item} (${lot.size})`));
-        row.appendChild(left);
-        row.appendChild(el("strong", "", `${lot.available} available`));
-        card.appendChild(row);
+        const card = el("article", "parcel-card");
+        const layout = el("div", "parcel-layout");
+        const itemLabel = lot.item === "blanket" ? "Blankets" : "Jackets";
+        layout.appendChild(createParcelStub(lot.item, `${lot.available}×`, itemLabel, lot.size));
+
+        const body = el("div", "parcel-body");
+        const top = el("div", "parcel-top");
+        const headingWrap = document.createElement("div");
+        headingWrap.appendChild(el("span", "waybill-id", `LOT ${lot.id}`));
+        headingWrap.appendChild(el("h3", "parcel-title", `${itemLabel} (${lot.size})`));
+        top.appendChild(headingWrap);
+        top.appendChild(el("span", "stamp-distance", `${lot.available} available`));
+        body.appendChild(top);
+        body.appendChild(
+          el("p", "meta", "Available in bundle for volunteer claim.")
+        );
+
+        layout.appendChild(body);
+        card.appendChild(layout);
         stockList.appendChild(card);
       }
     }
@@ -134,33 +172,56 @@ async function render() {
       claimsList.appendChild(el("div", "card empty", "No claims from this point yet."));
     } else {
       for (const c of data.claims) {
-        const card = el("article", "card");
-        const header = el("div", "card-header");
-        const left = document.createElement("div");
-        left.appendChild(el("h3", "card-title", `${c.volunteerName} (${c.volunteerPhone})`));
-        left.appendChild(
-          el("p", "meta", `${c.qty} × ${c.item} (${c.size}) → ${c.shelterName}`)
+        const card = el("article", "parcel-card");
+        const layout = el("div", "parcel-layout");
+        const stubLabel = c.item === "blanket" ? "Blankets" : "Jackets";
+        layout.appendChild(createParcelStub(c.item, `${c.qty}×`, stubLabel, c.size));
+
+        const body = el("div", "parcel-body");
+        const top = el("div", "parcel-top");
+        const titleWrap = document.createElement("div");
+        titleWrap.appendChild(el("span", "waybill-id", `WAYBILL ${c.id}`));
+        titleWrap.appendChild(
+          el("h3", "parcel-title", `${c.qty} ${pluralizeItem(c.item, c.qty)} → ${c.shelterName}`)
         );
-        header.appendChild(left);
-        header.appendChild(el("span", `badge badge-${c.status}`, c.status.replace("_", " ")));
-        card.appendChild(header);
+        top.appendChild(titleWrap);
+        top.appendChild(createStampBadge(c.status));
+        body.appendChild(top);
 
         if (c.status === "CLAIMED") {
           const expiresAt = Number(c.expiresAt);
+          const alertBox = el("div", "notice notice-amber");
+          alertBox.appendChild(createSvgIcon("clock", 17));
           const countdown = el(
-            "p",
-            "meta reservation-countdown",
+            "span",
+            "reservation-countdown",
             Number.isSafeInteger(expiresAt)
               ? ""
               : "Reservation expiry unavailable; refresh before pickup."
           );
-          card.appendChild(countdown);
+          alertBox.appendChild(countdown);
+          body.appendChild(alertBox);
           if (Number.isSafeInteger(expiresAt)) {
             countdowns.push({ claimId: c.id, expiresAt, element: countdown });
           }
         } else if (c.status === "EXPIRED") {
-          card.appendChild(el("p", "meta", "Reservation expired; the stock was released."));
+          const mutedBox = el("div", "notice notice-muted");
+          mutedBox.appendChild(createSvgIcon("clock", 17));
+          mutedBox.appendChild(
+            el("span", "", "Reservation expired; the stock was released.")
+          );
+          body.appendChild(mutedBox);
         }
+
+        const contact = el("div", "contact-strip");
+        const who = el("span", "legend-item");
+        who.appendChild(createSvgIcon("user", 16));
+        who.appendChild(el("strong", "", c.volunteerName));
+        contact.appendChild(who);
+        if (c.volunteerPhone) {
+          contact.appendChild(createCallPill(c.volunteerPhone));
+        }
+        body.appendChild(contact);
 
         if (c.status === "CLAIMED") {
           const actions = el("div", "row-wrap");
@@ -171,12 +232,12 @@ async function render() {
             try {
               await markPickedUp(c.id);
               showToast("Marked picked up.");
-              await syncSizeOptions(stockItem, stockSize);
-render();
+              syncSizeOptions(stockItem, stockSize);
+              await render();
             } catch (err) {
               showToast(err.message, "error");
-              await syncSizeOptions(stockItem, stockSize);
-render();
+              syncSizeOptions(stockItem, stockSize);
+              await render();
             }
           });
 
@@ -187,18 +248,18 @@ render();
             try {
               await cancelClaim(c.id);
               showToast("Claim released.");
-              await syncSizeOptions(stockItem, stockSize);
-render();
+              syncSizeOptions(stockItem, stockSize);
+              await render();
             } catch (err) {
               showToast(err.message, "error");
-              await syncSizeOptions(stockItem, stockSize);
-render();
+              syncSizeOptions(stockItem, stockSize);
+              await render();
             }
           });
 
           actions.appendChild(pickupBtn);
           actions.appendChild(releaseBtn);
-          card.appendChild(actions);
+          body.appendChild(actions);
         }
 
         if (c.status === "RETURNING") {
@@ -210,16 +271,18 @@ render();
             try {
               await confirmReturn(c.id);
               showToast("Return confirmed. Stock restored.");
-              await syncSizeOptions(stockItem, stockSize);
-render();
+              syncSizeOptions(stockItem, stockSize);
+              await render();
             } catch (err) {
               showToast(err.message, "error");
             }
           });
           actions.appendChild(confirmBtn);
-          card.appendChild(actions);
+          body.appendChild(actions);
         }
 
+        layout.appendChild(body);
+        card.appendChild(layout);
         claimsList.appendChild(card);
       }
     }
@@ -238,8 +301,8 @@ stockForm.addEventListener("submit", async (e) => {
   try {
     await addStock(session.id, stockItem.value, stockSize.value, Number(stockQty.value));
     showToast("Stock added.");
-    await syncSizeOptions(stockItem, stockSize);
-render();
+    syncSizeOptions(stockItem, stockSize);
+    await render();
   } catch (err) {
     showToast(err.message, "error");
   }
@@ -252,9 +315,8 @@ switchLink.addEventListener("click", () => {
 
 onDataChanged(() => {
   syncSizeOptions(stockItem, stockSize);
-render();
+  void render();
 });
 
 syncSizeOptions(stockItem, stockSize);
-render();
-
+void render();

@@ -9,10 +9,18 @@ import {
   rejectClaim,
   syncSizeOptions,
   onDataChanged,
+  pluralizeItem,
+  createSvgIcon,
+  createParcelStub,
+  createStampBadge,
+  createCallPill,
 } from "./api.js";
 import { createMap, validLocation } from "./map.js";
 
-const organisationMap = createMap(document.getElementById("organisation-map"), document.getElementById("map-status"));
+const organisationMap = createMap(
+  document.getElementById("organisation-map"),
+  document.getElementById("map-status")
+);
 window.addEventListener("blanket-session-cleared", () => organisationMap.destroy());
 let renderGeneration = 0;
 
@@ -62,27 +70,58 @@ async function render() {
   try {
     const data = await getShelterData(session.id);
     if (generation !== renderGeneration) return;
-    organisationMap.updateMarkers([{ kind: "shelter", label: data.shelter.name, location: data.shelter.location }]);
-    if (validLocation(data.shelter.location)) organisationMap.fit([[data.shelter.location.longitude, data.shelter.location.latitude]]);
-    else document.getElementById("map-status").textContent = "Your location is unavailable.";
-    subtitleEl.textContent = data.shelter.name;
+    organisationMap.updateMarkers([
+      { kind: "shelter", label: data.shelter.name, location: data.shelter.location },
+    ]);
+    if (validLocation(data.shelter.location)) {
+      organisationMap.fit([[data.shelter.location.longitude, data.shelter.location.latitude]]);
+    } else {
+      document.getElementById("map-status").textContent = "Location unavailable";
+    }
+    subtitleEl.replaceChildren(
+      el("span", "courier-dot"),
+      el("span", "", data.shelter.name)
+    );
 
     needsList.replaceChildren();
     if (data.needs.length === 0) {
       needsList.appendChild(el("div", "card empty", "No needs posted yet."));
     } else {
       for (const n of data.needs) {
-        const card = el("article", "card");
-        const header = el("div", "card-header");
-        header.appendChild(el("h3", "card-title", `${n.item} (${n.size})`));
-        header.appendChild(el("span", `badge badge-${n.status}`, n.status));
-        card.appendChild(header);
+        const card = el("article", "parcel-card");
+        const layout = el("div", "parcel-layout");
+        const itemLabel = n.item === "blanket" ? "Blankets" : "Jackets";
+        layout.appendChild(createParcelStub(n.item, `${n.requested}×`, itemLabel, n.size));
+
+        const body = el("div", "parcel-body");
+        const top = el("div", "parcel-top");
+        const titleWrap = document.createElement("div");
+        titleWrap.appendChild(el("span", "waybill-id", `NEED ${n.id}`));
+        titleWrap.appendChild(el("h3", "parcel-title", `${itemLabel} (${n.size})`));
+        top.appendChild(titleWrap);
+        top.appendChild(createStampBadge(n.status));
+        body.appendChild(top);
+
+        const meter = el("div", "need-meter");
+        const labels = el("div", "need-meter-labels");
+        labels.appendChild(el("span", "", "Request coverage"));
+        labels.appendChild(
+          el("span", "", `${n.committed} of ${n.requested} committed (${n.stillNeeded} left)`)
+        );
+        meter.appendChild(labels);
+        const track = el("div", "meter-track");
+        const fill = el("div", "meter-fill");
+        const pct = n.requested > 0 ? Math.min(100, Math.round((n.committed / n.requested) * 100)) : 0;
+        fill.style.width = `${pct}%`;
+        track.appendChild(fill);
+        meter.appendChild(track);
+        body.appendChild(meter);
 
         const stats = el("div", "stats-row");
         stats.appendChild(makeStat("Requested", n.requested));
         stats.appendChild(makeStat("Committed", n.committed));
         stats.appendChild(makeStat("Still needed", n.stillNeeded));
-        card.appendChild(stats);
+        body.appendChild(stats);
 
         if (n.status === "OPEN") {
           const actions = el("div", "row-wrap");
@@ -100,8 +139,8 @@ async function render() {
             try {
               await changeNeedQty(n.id, Number(qtyInput.value));
               showToast("Need quantity updated.");
-              await syncSizeOptions(needItem, needSize);
-render();
+              syncSizeOptions(needItem, needSize);
+              await render();
             } catch (err) {
               showToast(err.message, "error");
             }
@@ -114,8 +153,8 @@ render();
             try {
               await cancelNeed(n.id);
               showToast("Need cancelled.");
-              await syncSizeOptions(needItem, needSize);
-render();
+              syncSizeOptions(needItem, needSize);
+              await render();
             } catch (err) {
               showToast(err.message, "error");
             }
@@ -124,9 +163,11 @@ render();
           actions.appendChild(qtyInput);
           actions.appendChild(changeBtn);
           actions.appendChild(cancelBtn);
-          card.appendChild(actions);
+          body.appendChild(actions);
         }
 
+        layout.appendChild(body);
+        card.appendChild(layout);
         needsList.appendChild(card);
       }
     }
@@ -136,14 +177,31 @@ render();
       deliveriesList.appendChild(el("div", "card empty", "No incoming deliveries yet."));
     } else {
       for (const d of data.deliveries) {
-        const card = el("article", "card");
-        const header = el("div", "card-header");
-        const left = document.createElement("div");
-        left.appendChild(el("h3", "card-title", `${d.qty} × ${d.item} (${d.size})`));
-        left.appendChild(el("p", "meta", `${d.volunteerName} (${d.volunteerPhone})`));
-        header.appendChild(left);
-        header.appendChild(el("span", `badge badge-${d.status}`, d.status.replace("_", " ")));
-        card.appendChild(header);
+        const card = el("article", "parcel-card");
+        const layout = el("div", "parcel-layout");
+        const stubLabel = d.item === "blanket" ? "Blankets" : "Jackets";
+        layout.appendChild(createParcelStub(d.item, `${d.qty}×`, stubLabel, d.size));
+
+        const body = el("div", "parcel-body");
+        const top = el("div", "parcel-top");
+        const titleWrap = document.createElement("div");
+        titleWrap.appendChild(el("span", "waybill-id", `DELIVERY ${d.id}`));
+        titleWrap.appendChild(
+          el("h3", "parcel-title", `${d.qty} ${pluralizeItem(d.item, d.qty)}`)
+        );
+        top.appendChild(titleWrap);
+        top.appendChild(createStampBadge(d.status));
+        body.appendChild(top);
+
+        const contact = el("div", "contact-strip");
+        const who = el("span", "legend-item");
+        who.appendChild(createSvgIcon("user", 16));
+        who.appendChild(el("strong", "", d.volunteerName));
+        contact.appendChild(who);
+        if (d.volunteerPhone) {
+          contact.appendChild(createCallPill(d.volunteerPhone));
+        }
+        body.appendChild(contact);
 
         if (d.status === "CLAIMED") {
           const actions = el("div", "row");
@@ -154,16 +212,16 @@ render();
             try {
               await rejectClaim(d.id);
               showToast("Claim rejected and stock returned to pickup point.");
-              await syncSizeOptions(needItem, needSize);
-render();
+              syncSizeOptions(needItem, needSize);
+              await render();
             } catch (err) {
               showToast(err.message, "error");
-              await syncSizeOptions(needItem, needSize);
-render();
+              syncSizeOptions(needItem, needSize);
+              await render();
             }
           });
           actions.appendChild(rejectBtn);
-          card.appendChild(actions);
+          body.appendChild(actions);
         }
 
         if (d.status === "PICKED_UP") {
@@ -175,12 +233,12 @@ render();
             try {
               await markDelivered(d.id);
               showToast("Delivery marked received.");
-              await syncSizeOptions(needItem, needSize);
-render();
+              syncSizeOptions(needItem, needSize);
+              await render();
             } catch (err) {
               showToast(err.message, "error");
-              await syncSizeOptions(needItem, needSize);
-render();
+              syncSizeOptions(needItem, needSize);
+              await render();
             }
           });
 
@@ -191,24 +249,31 @@ render();
             try {
               await rejectClaim(d.id);
               showToast("Delivery rejected; volunteer returning items to pickup point.");
-              await syncSizeOptions(needItem, needSize);
-render();
+              syncSizeOptions(needItem, needSize);
+              await render();
             } catch (err) {
               showToast(err.message, "error");
-              await syncSizeOptions(needItem, needSize);
-render();
+              syncSizeOptions(needItem, needSize);
+              await render();
             }
           });
 
           actions.appendChild(receivedBtn);
           actions.appendChild(rejectBtn);
-          card.appendChild(actions);
+          body.appendChild(actions);
         }
 
         if (d.status === "RETURNING") {
-          card.appendChild(el("p", "meta", "Returning to collection point."));
+          const infoBox = el("div", "notice notice-blue");
+          infoBox.style.marginTop = "10px";
+          infoBox.style.marginBottom = "0";
+          infoBox.appendChild(createSvgIcon("route", 17));
+          infoBox.appendChild(el("span", "", "Returning to collection point."));
+          body.appendChild(infoBox);
         }
 
+        layout.appendChild(body);
+        card.appendChild(layout);
         deliveriesList.appendChild(card);
       }
     }
@@ -226,8 +291,8 @@ needForm.addEventListener("submit", async (e) => {
   try {
     await postNeed(session.id, needItem.value, needSize.value, Number(needQty.value));
     showToast("Need posted.");
-    await syncSizeOptions(needItem, needSize);
-render();
+    syncSizeOptions(needItem, needSize);
+    await render();
   } catch (err) {
     showToast(err.message, "error");
   }
@@ -240,9 +305,8 @@ switchLink.addEventListener("click", () => {
 
 onDataChanged(() => {
   syncSizeOptions(needItem, needSize);
-render();
+  void render();
 });
 
 syncSizeOptions(needItem, needSize);
-render();
-
+void render();

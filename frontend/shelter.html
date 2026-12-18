@@ -10,44 +10,79 @@
   <script src="./js/map-config.js" defer></script>
 </head>
 <body>
-  <main class="page">
-    <header class="topbar">
-      <div>
-        <h1>Shelter</h1>
-        <p id="shelter-subtitle" class="subtitle"></p>
-      </div>
-      <div class="topbar-actions">
-        <a id="switch-role-link" href="./index.html" class="btn btn-secondary">Switch role</a>
-      </div>
-    </header>
+  <div class="blanket-stripe" aria-hidden="true"></div>
 
-    <section class="card"><h2 class="card-title">Your shelter</h2><p id="map-status" class="meta" role="status"></p><div id="organisation-map" class="location-map" aria-label="Shelter location"></div></section>
-    <section class="card">
-      <h2 class="card-title">Post a need</h2>
-      <form id="need-form">
-        <div class="form-grid">
-          <select id="need-item" aria-label="Item">
-            <option value="blanket">blanket</option>
-            <option value="jacket">jacket</option>
-          </select>
-          <select id="need-size" aria-label="Size">
-            <option value="one-size">one-size</option>
-          </select>
-          <input id="need-qty" type="number" min="1" value="5" aria-label="Quantity" />
+  <header class="dispatch-header">
+    <div class="container">
+      <div class="top-utility">
+        <span class="brand">
+          <span class="brand-patch" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="5" width="16" height="14" rx="3"/>
+              <path d="M4 10h16M4 14h16"/>
+            </svg>
+          </span>
+          Blanket Run · Warmth Dispatch
+        </span>
+        <a id="switch-role-link" href="./index.html" class="header-btn">Sign out</a>
+      </div>
+
+      <div class="hero-main">
+        <div>
+          <p class="kicker">Shelter Receiving Coordinator</p>
+          <h1>Shelter needs &amp; deliveries</h1>
         </div>
-        <button type="submit" class="btn btn-primary" style="width: 100%;">Post need</button>
-      </form>
-    </section>
+        <div id="shelter-subtitle" class="courier-pass"></div>
+      </div>
+    </div>
+  </header>
 
-    <h2 class="section-title">My needs</h2>
-    <section id="needs-list"></section>
+  <main class="page">
+    <div class="org-split">
+      <div class="sticky-side-col">
+        <section class="card" aria-label="Shelter map">
+          <div class="map-card-header">
+            <div>
+              <h2 class="card-title">Your shelter</h2>
+              <p class="meta">Drop-off location shown to assigned volunteers</p>
+            </div>
+            <span id="map-status" class="map-status-pill" role="status"></span>
+          </div>
+          <div id="organisation-map" class="location-map" aria-label="Shelter location"></div>
+          <div class="map-legend" aria-hidden="true">
+            <span class="legend-item"><span class="legend-dot-shelter"></span> Your shelter</span>
+          </div>
+        </section>
 
-    <h2 class="section-title">Incoming deliveries</h2>
-    <section id="deliveries-list"></section>
+        <section class="card">
+          <h2 class="card-title" style="margin-bottom: 10px;">Post a need</h2>
+          <form id="need-form">
+            <div class="form-grid">
+              <select id="need-item" aria-label="Item">
+                <option value="blanket">blanket</option>
+                <option value="jacket">jacket</option>
+              </select>
+              <select id="need-size" aria-label="Size">
+                <option value="one-size">one-size</option>
+              </select>
+              <input id="need-qty" type="number" min="1" value="5" aria-label="Quantity" />
+            </div>
+            <button type="submit" class="btn btn-primary" style="width: 100%;">Post need</button>
+          </form>
+        </section>
+      </div>
+
+      <div class="org-main-col">
+        <h2 class="section-title">My needs</h2>
+        <section id="needs-list"></section>
+
+        <h2 class="section-title">Incoming deliveries</h2>
+        <section id="deliveries-list"></section>
+      </div>
+    </div>
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script type="module" src="./js/shelter.js"></script>
 </body>
 </html>
-

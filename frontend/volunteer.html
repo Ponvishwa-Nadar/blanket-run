@@ -10,26 +10,58 @@
   <script src="./js/map-config.js" defer></script>
 </head>
 <body>
-  <main class="page">
-    <header class="topbar">
-      <div>
-        <h1>Volunteer</h1>
-        <p id="volunteer-subtitle" class="subtitle"></p>
-      </div>
-      <div class="topbar-actions">
-        <a id="switch-role-link" href="./index.html" class="btn btn-secondary">Switch role</a>
-      </div>
-    </header>
+  <div class="blanket-stripe" aria-hidden="true"></div>
 
-    <nav class="tabs" aria-label="Volunteer views">
-      <button id="tab-available" type="button" class="tab-btn active">Available</button>
-      <button id="tab-pickups" type="button" class="tab-btn">My pickups</button>
+  <header class="dispatch-header">
+    <div class="container">
+      <div class="top-utility">
+        <span class="brand">
+          <span class="brand-patch" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="5" width="16" height="14" rx="3"/>
+              <path d="M4 10h16M4 14h16"/>
+            </svg>
+          </span>
+          Blanket Run · Warmth Dispatch
+        </span>
+        <a id="switch-role-link" href="./index.html" class="header-btn">Sign out</a>
+      </div>
+
+      <div class="hero-main">
+        <div>
+          <p class="kicker">Winter Relief Courier</p>
+          <h1>Carry donations to shelters</h1>
+        </div>
+        <div id="volunteer-subtitle" class="courier-pass"></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="page">
+    <nav class="mode-tabs" aria-label="Volunteer views">
+      <button id="tab-available" type="button" class="mode-tab active">
+        <span>
+          <span class="mode-tab-title">Donation Board</span>
+          <span class="mode-tab-sub">Pick up &amp; deliver</span>
+        </span>
+        <span id="avail-count-badge" class="tab-pill">0</span>
+      </button>
+      <button id="tab-pickups" type="button" class="mode-tab">
+        <span>
+          <span class="mode-tab-title">My Delivery Bag</span>
+          <span class="mode-tab-sub">Active waybills</span>
+        </span>
+        <span id="pickups-count-badge" class="tab-pill">0</span>
+      </button>
     </nav>
 
     <section id="panel-available">
       <div class="card">
         <div class="filter-grid">
-          <select id="avail-sort" aria-label="Sort available deliveries"><option value="">Default order</option><option value="distance">Nearest straight-line distance</option></select>
+          <select id="avail-sort" aria-label="Sort available deliveries">
+            <option value="">Default order</option>
+            <option value="distance">Nearest straight-line distance</option>
+          </select>
           <select id="avail-filter-item" aria-label="Filter by item">
             <option value="">All items</option>
             <option value="blanket">blanket</option>
@@ -45,7 +77,6 @@
           </select>
           <input
             id="avail-filter-location"
-            class="filter-full"
             type="search"
             placeholder="Location (area, shelter, or pickup point)"
             aria-label="Filter by location"
@@ -70,63 +101,78 @@
           <button id="avail-filter-clear" type="button" class="btn btn-secondary">Clear filters</button>
         </div>
       </div>
-      <div id="available-list"></div>
+      <div id="available-list" class="parcel-grid"></div>
     </section>
 
     <section id="panel-pickups" class="hidden">
-      <section class="card" aria-label="Selected delivery map">
-        <h2 class="card-title">Pickup-to-shelter route</h2>
-        <p class="meta">Select an active claim below. This does not track your location.</p>
-        <p id="map-status" class="meta" role="status">Select a claim to view its route.</p>
-        <div id="delivery-map" class="location-map" aria-label="Selected delivery map"></div>
-        <p id="route-details" class="meta" aria-live="polite"></p>
-      </section>
-      <div class="card">
-        <div class="filter-grid">
-          <select id="pickup-filter-status" aria-label="Filter by status">
-            <option value="">All statuses</option>
-            <option value="CLAIMED">CLAIMED</option>
-            <option value="PICKED_UP">PICKED UP</option>
-            <option value="NEEDS_REROUTE">NEEDS REROUTE</option>
-            <option value="RETURNING">RETURNING</option>
-            <option value="DELIVERED">DELIVERED</option>
-            <option value="RETURNED">RETURNED</option>
-            <option value="RELEASED">RELEASED</option>
-            <option value="EXPIRED">EXPIRED</option>
-          </select>
-          <select id="pickup-filter-item" aria-label="Filter claims by item">
-            <option value="">All items</option>
-            <option value="blanket">blanket</option>
-            <option value="jacket">jacket</option>
-          </select>
-          <input
-            id="pickup-filter-location"
-            class="filter-full"
-            type="search"
-            placeholder="Location (area, shelter, or pickup point)"
-            aria-label="Filter claims by location"
-          />
-          <input
-            id="pickup-filter-min-qty"
-            type="number"
-            min="1"
-            placeholder="Min qty"
-            aria-label="Minimum claim quantity"
-          />
-          <input
-            id="pickup-filter-max-qty"
-            type="number"
-            min="1"
-            placeholder="Max qty"
-            aria-label="Maximum claim quantity"
-          />
+      <div class="pickups-split">
+        <div class="sticky-side-col">
+          <section class="card" aria-label="Selected delivery map">
+            <div class="map-card-header">
+              <div>
+                <h2 class="card-title">Courier Dispatch Chart</h2>
+                <p class="meta">Select an active claim below. This does not track your location.</p>
+              </div>
+              <span id="map-status" class="map-status-pill" role="status">Select a claim</span>
+            </div>
+            <div id="delivery-map" class="location-map" aria-label="Selected delivery map"></div>
+            <p id="route-details" class="route-summary-bar" aria-live="polite"></p>
+            <div class="map-legend" aria-hidden="true">
+              <span class="legend-item"><span class="legend-dot-point"></span> Pickup hub</span>
+              <span class="legend-item"><span class="legend-dot-shelter"></span> Shelter drop-off</span>
+            </div>
+          </section>
         </div>
-        <div class="filter-footer">
-          <span id="pickup-filter-count" class="meta"></span>
-          <button id="pickup-filter-clear" type="button" class="btn btn-secondary">Clear filters</button>
+
+        <div class="pickups-list-col">
+          <div class="card">
+            <div class="filter-grid">
+              <select id="pickup-filter-status" aria-label="Filter by status">
+                <option value="">All statuses</option>
+                <option value="CLAIMED">CLAIMED</option>
+                <option value="PICKED_UP">PICKED UP</option>
+                <option value="NEEDS_REROUTE">NEEDS REROUTE</option>
+                <option value="RETURNING">RETURNING</option>
+                <option value="DELIVERED">DELIVERED</option>
+                <option value="RETURNED">RETURNED</option>
+                <option value="RELEASED">RELEASED</option>
+                <option value="EXPIRED">EXPIRED</option>
+              </select>
+              <select id="pickup-filter-item" aria-label="Filter claims by item">
+                <option value="">All items</option>
+                <option value="blanket">blanket</option>
+                <option value="jacket">jacket</option>
+              </select>
+              <input
+                id="pickup-filter-location"
+                class="filter-full"
+                type="search"
+                placeholder="Location (area, shelter, or pickup point)"
+                aria-label="Filter claims by location"
+              />
+              <input
+                id="pickup-filter-min-qty"
+                type="number"
+                min="1"
+                placeholder="Min qty"
+                aria-label="Minimum claim quantity"
+              />
+              <input
+                id="pickup-filter-max-qty"
+                type="number"
+                min="1"
+                placeholder="Max qty"
+                aria-label="Maximum claim quantity"
+              />
+            </div>
+            <div class="filter-footer">
+              <span id="pickup-filter-count" class="meta"></span>
+              <button id="pickup-filter-clear" type="button" class="btn btn-secondary">Clear filters</button>
+            </div>
+          </div>
+          <div id="pickups-list"></div>
         </div>
       </div>
-      <div id="pickups-list"></div>
     </section>
   </main>
 

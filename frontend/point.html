@@ -10,44 +10,79 @@
   <script src="./js/map-config.js" defer></script>
 </head>
 <body>
-  <main class="page">
-    <header class="topbar">
-      <div>
-        <h1>Collection point</h1>
-        <p id="point-subtitle" class="subtitle"></p>
-      </div>
-      <div class="topbar-actions">
-        <a id="switch-role-link" href="./index.html" class="btn btn-secondary">Switch role</a>
-      </div>
-    </header>
+  <div class="blanket-stripe" aria-hidden="true"></div>
 
-    <section class="card"><h2 class="card-title">Your collection point</h2><p id="map-status" class="meta" role="status"></p><div id="organisation-map" class="location-map" aria-label="Collection point location"></div></section>
-    <section class="card">
-      <h2 class="card-title">Add donated stock</h2>
-      <form id="stock-form">
-        <div class="form-grid">
-          <select id="stock-item" aria-label="Item">
-            <option value="blanket">blanket</option>
-            <option value="jacket">jacket</option>
-          </select>
-          <select id="stock-size" aria-label="Size">
-            <option value="one-size">one-size</option>
-          </select>
-          <input id="stock-qty" type="number" min="1" value="5" aria-label="Quantity" />
+  <header class="dispatch-header">
+    <div class="container">
+      <div class="top-utility">
+        <span class="brand">
+          <span class="brand-patch" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="5" width="16" height="14" rx="3"/>
+              <path d="M4 10h16M4 14h16"/>
+            </svg>
+          </span>
+          Blanket Run · Warmth Dispatch
+        </span>
+        <a id="switch-role-link" href="./index.html" class="header-btn">Sign out</a>
+      </div>
+
+      <div class="hero-main">
+        <div>
+          <p class="kicker">Donation Collection Hub</p>
+          <h1>Collection point stock</h1>
         </div>
-        <button type="submit" class="btn btn-primary" style="width: 100%;">Add stock</button>
-      </form>
-    </section>
+        <div id="point-subtitle" class="courier-pass"></div>
+      </div>
+    </div>
+  </header>
 
-    <h2 class="section-title">Stock at this point</h2>
-    <section id="stock-list"></section>
+  <main class="page">
+    <div class="org-split">
+      <div class="sticky-side-col">
+        <section class="card" aria-label="Collection point map">
+          <div class="map-card-header">
+            <div>
+              <h2 class="card-title">Your collection point</h2>
+              <p class="meta">Canonical pickup hub visible to active volunteers</p>
+            </div>
+            <span id="map-status" class="map-status-pill" role="status"></span>
+          </div>
+          <div id="organisation-map" class="location-map" aria-label="Collection point location"></div>
+          <div class="map-legend" aria-hidden="true">
+            <span class="legend-item"><span class="legend-dot-point"></span> Pickup hub</span>
+          </div>
+        </section>
 
-    <h2 class="section-title">Claims from this point</h2>
-    <section id="claims-list"></section>
+        <section class="card">
+          <h2 class="card-title" style="margin-bottom: 10px;">Add donated stock</h2>
+          <form id="stock-form">
+            <div class="form-grid">
+              <select id="stock-item" aria-label="Item">
+                <option value="blanket">blanket</option>
+                <option value="jacket">jacket</option>
+              </select>
+              <select id="stock-size" aria-label="Size">
+                <option value="one-size">one-size</option>
+              </select>
+              <input id="stock-qty" type="number" min="1" value="5" aria-label="Quantity" />
+            </div>
+            <button type="submit" class="btn btn-primary" style="width: 100%;">Add stock</button>
+          </form>
+        </section>
+      </div>
+
+      <div class="org-main-col">
+        <h2 class="section-title">Stock at this point</h2>
+        <section id="stock-list"></section>
+
+        <h2 class="section-title">Claims from this point</h2>
+        <section id="claims-list"></section>
+      </div>
+    </div>
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script type="module" src="./js/point.js"></script>
 </body>
 </html>
-

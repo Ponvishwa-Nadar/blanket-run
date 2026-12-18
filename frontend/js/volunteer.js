@@ -12,6 +12,11 @@ import {
   startReturn,
   syncSizeOptions,
   onDataChanged,
+  pluralizeItem,
+  createSvgIcon,
+  createParcelStub,
+  createStampBadge,
+  createRouteStops,
 } from "./api.js";
 import { createMap, validLocation } from "./map.js";
 
@@ -19,6 +24,8 @@ const subtitleEl = document.getElementById("volunteer-subtitle");
 const switchLink = document.getElementById("switch-role-link");
 const tabAvailable = document.getElementById("tab-available");
 const tabPickups = document.getElementById("tab-pickups");
+const availCountBadge = document.getElementById("avail-count-badge");
+const pickupsCountBadge = document.getElementById("pickups-count-badge");
 const panelAvailable = document.getElementById("panel-available");
 const panelPickups = document.getElementById("panel-pickups");
 const availableList = document.getElementById("available-list");
@@ -40,8 +47,15 @@ const pickupFilterClear = document.getElementById("pickup-filter-clear");
 const toastEl = document.getElementById("toast");
 const availSort = document.getElementById("avail-sort");
 const routeDetails = document.getElementById("route-details");
-const deliveryMap = createMap(document.getElementById("delivery-map"), document.getElementById("map-status"));
-window.addEventListener("blanket-session-cleared", () => { clearSelectedRoute(); deliveryMap.destroy(); });
+const deliveryMap = createMap(
+  document.getElementById("delivery-map"),
+  document.getElementById("map-status")
+);
+window.addEventListener("blanket-session-cleared", () => {
+  clearSelectedRoute();
+  deliveryMap.destroy();
+});
+
 let selectedClaim = null;
 let routeGeneration = 0;
 let pendingRouteId = null;
@@ -49,42 +63,95 @@ let availableGeneration = 0;
 let claimsGeneration = 0;
 let drawGeneration = 0;
 
-function claimIdentity(claim) {
-  return JSON.stringify([claim.id, claim.needId, claim.destinationId, claim.claimVersion, claim.status, claim.expiresAt, claim.pickupLocation, claim.destinationLocation]);
+function claimIdentity(c) {
+  return JSON.stringify([
+    c.id,
+    c.needId,
+    c.destinationId,
+    c.claimVersion,
+    c.status,
+    c.expiresAt,
+    c.pickupLocation,
+    c.destinationLocation,
+  ]);
 }
 
-function clearSelectedRoute(message = "Select an active claim to view its route.") {
+function updateSelectedRouteButton() {
+  for (const btn of pickupsList.querySelectorAll("[data-route-claim-id]")) {
+    const isSelected = Boolean(selectedClaim && btn.dataset.routeClaimId === selectedClaim.id);
+    btn.classList.toggle("btn-route-active", isSelected);
+    btn.textContent = isSelected ? "Viewing route on chart" : "Show route on chart";
+    btn.prepend(createSvgIcon("route", 17));
+    const card = btn.closest(".parcel-card");
+    if (card) card.classList.toggle("is-selected", isSelected);
+  }
+}
+
+function clearSelectedRoute(message = "") {
   routeGeneration++;
   selectedClaim = null;
   pendingRouteId = null;
   deliveryMap.clearRoute();
   deliveryMap.clearMarkers();
   routeDetails.textContent = message;
+  updateSelectedRouteButton();
 }
 
-async function selectClaim(claim) {
-  if (pendingRouteId === claim.id && selectedClaim && claimIdentity(selectedClaim) === claimIdentity(claim)) return;
+async function selectClaim(c) {
+  if (
+    pendingRouteId === c.id &&
+    selectedClaim &&
+    claimIdentity(selectedClaim) === claimIdentity(c)
+  ) {
+    return;
+  }
   clearSelectedRoute("");
-  selectedClaim = claim;
+  selectedClaim = c;
+  updateSelectedRouteButton();
   const generation = routeGeneration;
-  if (!validLocation(claim.pickupLocation) || !validLocation(claim.destinationLocation)) {
+  if (!validLocation(c.pickupLocation) || !validLocation(c.destinationLocation)) {
     routeDetails.textContent = "Coordinates unavailable; use the addresses on the claim.";
     return;
   }
-  deliveryMap.updateMarkers([{ kind: "point", label: claim.pointName, location: claim.pickupLocation }, { kind: "shelter", label: claim.shelterName, location: claim.destinationLocation }]);
+  deliveryMap.updateMarkers([
+    { kind: "point", label: c.pointName, location: c.pickupLocation },
+    { kind: "shelter", label: c.shelterName, location: c.destinationLocation },
+  ]);
   deliveryMap.resize();
-  deliveryMap.fit([claim.pickupLocation, claim.destinationLocation].map((point) => [point.longitude, point.latitude]));
-  pendingRouteId = claim.id;
+  deliveryMap.fit(
+    [c.pickupLocation, c.destinationLocation].map((point) => [point.longitude, point.latitude])
+  );
+  pendingRouteId = c.id;
   routeDetails.textContent = "Loading pickup-to-shelter route…";
   try {
-    const result = await getClaimRoute(claim.id);
-    if (generation !== routeGeneration || !selectedClaim || claimIdentity(selectedClaim) !== claimIdentity(claim)) return;
-    if (result?.claimId !== claim.id || result.needId !== claim.needId || result.destinationId !== claim.destinationId || result.claimVersion !== claim.claimVersion || result.geometry?.type !== "LineString" || !Array.isArray(result.geometry.coordinates) || !Number.isFinite(result.distanceMeters) || !Number.isFinite(result.durationSeconds)) throw new Error("Route response no longer matches the claim.");
+    const result = await getClaimRoute(c.id);
+    if (
+      generation !== routeGeneration ||
+      !selectedClaim ||
+      claimIdentity(selectedClaim) !== claimIdentity(c)
+    ) {
+      return;
+    }
+    if (
+      result?.claimId !== c.id ||
+      result.needId !== c.needId ||
+      result.destinationId !== c.destinationId ||
+      result.claimVersion !== c.claimVersion ||
+      result.geometry?.type !== "LineString" ||
+      !Array.isArray(result.geometry.coordinates) ||
+      !Number.isFinite(result.distanceMeters) ||
+      !Number.isFinite(result.durationSeconds)
+    ) {
+      throw new Error("Route response no longer matches the claim.");
+    }
     deliveryMap.setRoute(result.geometry);
     deliveryMap.fit(result.geometry.coordinates);
-    routeDetails.textContent = `Road distance: ${(result.distanceMeters / 1000).toFixed(1)} km · Estimated travel time: ${Math.ceil(result.durationSeconds / 60)} min`;
+    routeDetails.textContent = `Route: ${c.pointName} → ${c.shelterName} · Road distance: ${(result.distanceMeters / 1000).toFixed(1)} km · ~${Math.ceil(result.durationSeconds / 60)} min`;
   } catch {
-    if (generation === routeGeneration) routeDetails.textContent = "Route unavailable. You can continue using the addresses and claim controls.";
+    if (generation === routeGeneration) {
+      routeDetails.textContent =
+        "Route unavailable. You can continue using the addresses and claim controls.";
+    }
   } finally {
     if (generation === routeGeneration) pendingRouteId = null;
   }
@@ -177,10 +244,10 @@ async function submitClaimRequest(actionId, request, button) {
     showToast(
       result.idempotentReplay
         ? `Existing claim confirmed (${result.status}); no new reservation was created.`
-        : "Claimed! Check My pickups."
+        : "Claimed! Check My Delivery Bag."
     );
-    await syncSizeOptions(availFilterItem, availFilterSize, true);
-renderAll();
+    syncSizeOptions(availFilterItem, availFilterSize, true);
+    await renderAll();
   } catch (err) {
     inFlightClaimActions.delete(actionId);
     if (err.retryable) {
@@ -202,8 +269,8 @@ renderAll();
     pendingClaimActions.delete(actionId);
     persistPendingClaimActions();
     showToast(err.message, "error");
-    await syncSizeOptions(availFilterItem, availFilterSize, true);
-renderAll();
+    syncSizeOptions(availFilterItem, availFilterSize, true);
+    await renderAll();
   }
 }
 
@@ -211,6 +278,7 @@ function pendingClaimCard() {
   if (pendingClaimActions.size === 0) return null;
 
   const card = el("article", "card");
+  card.style.gridColumn = "1 / -1";
   card.appendChild(el("h2", "card-title", "Claim requests awaiting confirmation"));
   for (const [actionId, request] of pendingClaimActions) {
     const row = el("div", "row");
@@ -219,6 +287,7 @@ function pendingClaimCard() {
       "meta",
       `${request.qty} items for need ${request.needId}. Retry with the same request key.`
     );
+    description.style.flex = "1";
     const button = el(
       "button",
       "btn btn-primary",
@@ -272,20 +341,15 @@ function el(tag, className, text) {
   return node;
 }
 
-function makeStat(label, value) {
-  const wrap = el("div", "stat");
-  wrap.appendChild(el("span", "meta", label));
-  wrap.appendChild(el("strong", "", String(value)));
-  return wrap;
-}
-
 function switchTab(nextTab) {
   activeTab = nextTab;
   tabAvailable.classList.toggle("active", nextTab === "available");
   tabPickups.classList.toggle("active", nextTab === "pickups");
   panelAvailable.classList.toggle("hidden", nextTab !== "available");
   panelPickups.classList.toggle("hidden", nextTab !== "pickups");
-  if (nextTab === "pickups") deliveryMap.resize();
+  if (nextTab === "pickups") {
+    deliveryMap.resize();
+  }
 }
 
 function stopExpiryTimer() {
@@ -301,6 +365,16 @@ function formatCountdown(seconds) {
   return `${minutes}:${String(remainder).padStart(2, "0")}`;
 }
 
+function renderCountdownText(target, remaining) {
+  const timerStrong = el("strong", "", formatCountdown(remaining));
+  timerStrong.style.fontFamily = "var(--mono)";
+  target.replaceChildren(
+    document.createTextNode("Hold expires in "),
+    timerStrong,
+    document.createTextNode(". Pick up parcel at the collection hub before expiry.")
+  );
+}
+
 function startExpiryCountdowns(countdowns) {
   if (countdowns.length === 0) return;
 
@@ -310,7 +384,9 @@ function startExpiryCountdowns(countdowns) {
     for (const countdown of countdowns) {
       const remaining = countdown.expiresAt - Math.floor(Date.now() / 1000);
       if (remaining <= 0) {
-        if (selectedClaim?.id === countdown.claimId) clearSelectedRoute("Reservation expired; select another active claim.");
+        if (selectedClaim?.id === countdown.claimId) {
+          clearSelectedRoute("Reservation expired; select another active claim.");
+        }
         countdown.element.textContent = "Reservation deadline reached; refreshing…";
         const key = `${countdown.claimId}:${countdown.expiresAt}`;
         if (!expiryRefreshAttempts.has(key)) {
@@ -319,14 +395,14 @@ function startExpiryCountdowns(countdowns) {
         }
       } else {
         hasPendingCountdown = true;
-        countdown.element.textContent = `Reservation expires in ${formatCountdown(remaining)}`;
+        renderCountdownText(countdown.element, remaining);
       }
     }
 
     if (shouldRefresh) {
       stopExpiryTimer();
-      void syncSizeOptions(availFilterItem, availFilterSize, true);
-renderAll();
+      syncSizeOptions(availFilterItem, availFilterSize, true);
+      void renderAll();
       return false;
     }
     return hasPendingCountdown;
@@ -339,10 +415,22 @@ renderAll();
   }
 }
 
+function renderCourierPass() {
+  const activeItems = cachedMyClaims
+    .filter((c) => ["CLAIMED", "PICKED_UP", "NEEDS_REROUTE", "RETURNING"].includes(c.status))
+    .reduce((sum, c) => sum + Number(c.qty || 0), 0);
+  subtitleEl.replaceChildren(
+    el("span", "courier-dot"),
+    el("span", "", `${session.name} · ${activeItems} ${activeItems === 1 ? "item" : "items"} in care`)
+  );
+}
+
 function drawAvailableCards() {
   availableList.replaceChildren();
   const pendingCard = pendingClaimCard();
   if (pendingCard) availableList.appendChild(pendingCard);
+
+  availCountBadge.textContent = String(cachedAvailableCards.length);
 
   const itemFilter = availFilterItem.value;
   const sizeFilter = availFilterSize.value;
@@ -362,11 +450,17 @@ function drawAvailableCards() {
       card.pointName
     );
   });
-  if (availSort.value === "distance") filtered.sort((a, b) => {
-    const left = Number.isFinite(a.straightLineKm) ? a.straightLineKm : Infinity;
-    const right = Number.isFinite(b.straightLineKm) ? b.straightLineKm : Infinity;
-    return left - right || String(a.needId).localeCompare(String(b.needId)) || String(a.lotId).localeCompare(String(b.lotId));
-  });
+  if (availSort.value === "distance") {
+    filtered.sort((a, b) => {
+      const left = Number.isFinite(a.straightLineKm) ? a.straightLineKm : Infinity;
+      const right = Number.isFinite(b.straightLineKm) ? b.straightLineKm : Infinity;
+      return (
+        left - right ||
+        String(a.needId).localeCompare(String(b.needId)) ||
+        String(a.lotId).localeCompare(String(b.lotId))
+      );
+    });
+  }
 
   availFilterCount.textContent =
     cachedAvailableCards.length === 0
@@ -386,16 +480,55 @@ function drawAvailableCards() {
   }
 
   for (const item of filtered) {
-    const card = el("article", "card");
-    card.appendChild(el("h2", "card-title", item.shelterName));
-    card.appendChild(el("p", "meta", `${item.shelterArea} · ${item.item} (${item.size})`));
-    card.appendChild(el("p", "meta", `Pickup from: ${item.pointName}`));
-    card.appendChild(el("p", "meta", Number.isFinite(item.straightLineKm) ? `Straight-line distance: ${item.straightLineKm.toFixed(2)} km` : "Straight-line distance unavailable"));
+    const card = el("article", "parcel-card");
+    const layout = el("div", "parcel-layout");
+    const itemTitle = item.item === "blanket" ? "Blankets" : "Jackets";
+    layout.appendChild(createParcelStub(item.item, `${item.maxClaim}×`, itemTitle, item.size));
 
-    const stats = el("div", "stats-row");
-    stats.appendChild(makeStat("Still needed", item.stillNeeded));
-    stats.appendChild(makeStat("Available here", item.lotAvailable));
-    card.appendChild(stats);
+    const body = el("div", "parcel-body");
+    const top = el("div", "parcel-top");
+    const headingWrap = document.createElement("div");
+    headingWrap.appendChild(
+      el("span", "waybill-id", `LOT ${item.lotId} → NEED ${item.needId}`)
+    );
+    headingWrap.appendChild(el("h2", "parcel-title", item.shelterName));
+    top.appendChild(headingWrap);
+    if (Number.isFinite(item.straightLineKm)) {
+      top.appendChild(
+        el("span", "stamp-distance", `${item.straightLineKm.toFixed(2)} km apart`)
+      );
+    }
+    body.appendChild(top);
+
+    body.appendChild(
+      createRouteStops([
+        {
+          label: "Pick up donated parcel at",
+          title: item.pointName,
+          subtitle: `${item.lotAvailable} ready in bundle`,
+          marker: "dot",
+        },
+        {
+          label: "Deliver to shelter",
+          title: `${item.shelterName} · ${item.shelterArea}`,
+          subtitle: "Exact address & gate phone unlock on claim",
+          marker: "pin",
+        },
+      ])
+    );
+
+    const meter = el("div", "need-meter");
+    const labels = el("div", "need-meter-labels");
+    labels.appendChild(el("span", "", `Still needed: ${item.stillNeeded}`));
+    labels.appendChild(el("span", "", `Available here: ${item.lotAvailable}`));
+    meter.appendChild(labels);
+    const track = el("div", "meter-track");
+    const fill = el("div", "meter-fill");
+    const ratio = item.stillNeeded > 0 ? Math.min(100, Math.round((item.maxClaim / item.stillNeeded) * 100)) : 100;
+    fill.style.width = `${Math.max(12, ratio)}%`;
+    track.appendChild(fill);
+    meter.appendChild(track);
+    body.appendChild(meter);
 
     const row = el("div", "row");
     const qtyInput = document.createElement("input");
@@ -408,14 +541,16 @@ function drawAvailableCards() {
     const actionId = claimActionId(item.lotId, item.needId);
     const pendingAction = pendingClaimActions.get(actionId);
     if (pendingAction) {
-      card.appendChild(
+      body.appendChild(
         el("p", "meta", "A request for this need is awaiting confirmation above.")
       );
+      layout.appendChild(body);
+      card.appendChild(layout);
       availableList.appendChild(card);
       continue;
     }
 
-    const claimBtn = el("button", "btn btn-primary", "Claim");
+    const claimBtn = el("button", "btn btn-primary", "Claim parcel to deliver");
     claimBtn.type = "button";
     claimBtn.style.flex = "1";
     claimBtn.dataset.claimAction = actionId;
@@ -438,7 +573,9 @@ function drawAvailableCards() {
 
     row.appendChild(qtyInput);
     row.appendChild(claimBtn);
-    card.appendChild(row);
+    body.appendChild(row);
+    layout.appendChild(body);
+    card.appendChild(layout);
     availableList.appendChild(card);
   }
 }
@@ -451,11 +588,20 @@ async function renderAvailable() {
   drawAvailableCards();
 }
 
+function updatePickupsBadge() {
+  const activeCount = cachedMyClaims.filter((c) =>
+    ["CLAIMED", "PICKED_UP", "NEEDS_REROUTE", "RETURNING"].includes(c.status)
+  ).length;
+  pickupsCountBadge.textContent = String(activeCount);
+}
+
 async function drawPickupsCards() {
   const generation = ++drawGeneration;
   stopExpiryTimer();
   pickupsList.replaceChildren();
   const countdowns = [];
+  updatePickupsBadge();
+  renderCourierPass();
 
   const statusFilter = pickupFilterStatus.value;
   const itemFilter = pickupFilterItem.value;
@@ -492,128 +638,142 @@ async function drawPickupsCards() {
   }
 
   for (const c of filtered) {
-    const card = el("article", "card");
+    const isReroute = c.status === "NEEDS_REROUTE";
+    const card = el(
+      "article",
+      `parcel-card${isReroute ? " urgent-reroute" : ""}${selectedClaim?.id === c.id ? " is-selected" : ""}`
+    );
+    const layout = el("div", "parcel-layout");
+    const stubTitle = c.item === "blanket" ? "Blankets" : "Jackets";
+    layout.appendChild(createParcelStub(c.item, `${c.qty}×`, stubTitle, c.size));
 
-    const header = el("div", "card-header");
+    const body = el("div", "parcel-body");
+    const top = el("div", "parcel-top");
     const titleWrap = document.createElement("div");
-    titleWrap.appendChild(el("h2", "card-title", `${c.qty} × ${c.item} (${c.size})`));
-    titleWrap.appendChild(el("p", "meta", `${c.pointName} → ${c.shelterName}`));
-    header.appendChild(titleWrap);
-    header.appendChild(el("span", `badge badge-${c.status}`, c.status.replace("_", " ")));
-    card.appendChild(header);
-    if (["CLAIMED", "PICKED_UP"].includes(c.status)) {
-      const mapButton = el("button", "btn btn-secondary", "View pickup-to-shelter route");
-      mapButton.type = "button";
-      mapButton.addEventListener("click", () => { void selectClaim(c); });
-      card.appendChild(mapButton);
-    }
+    titleWrap.appendChild(el("span", "waybill-id", `WAYBILL ${c.id}`));
+    titleWrap.appendChild(
+      el(
+        "h2",
+        "parcel-title",
+        isReroute
+          ? `Re-assign ${c.qty} ${pluralizeItem(c.item, c.qty)}`
+          : `Deliver ${c.qty} ${pluralizeItem(c.item, c.qty)}`
+      )
+    );
+    top.appendChild(titleWrap);
+    top.appendChild(createStampBadge(c.status));
+    body.appendChild(top);
 
     if (c.status === "CLAIMED") {
       const expiresAt = Number(c.expiresAt);
+      const alertBox = el("div", "notice notice-amber");
+      alertBox.appendChild(createSvgIcon("clock", 17));
       const countdown = el(
-        "p",
-        "meta reservation-countdown",
+        "span",
+        "reservation-countdown",
         Number.isSafeInteger(expiresAt)
           ? ""
           : "Reservation expiry unavailable; refresh before pickup."
       );
-      card.appendChild(countdown);
+      alertBox.appendChild(countdown);
+      body.appendChild(alertBox);
       if (Number.isSafeInteger(expiresAt)) {
         countdowns.push({ claimId: c.id, expiresAt, element: countdown });
       }
     } else if (c.status === "EXPIRED") {
-      card.appendChild(el("p", "meta", "Reservation expired; the stock was released."));
+      const mutedBox = el("div", "notice notice-muted");
+      mutedBox.appendChild(createSvgIcon("clock", 17));
+      mutedBox.appendChild(
+        el("span", "", "Reservation expired; the stock was released.")
+      );
+      body.appendChild(mutedBox);
+    } else if (isReroute) {
+      const banner = el("div", "notice notice-crimson");
+      banner.appendChild(el("strong", "", "This shelter no longer needs these items"));
+      banner.appendChild(
+        document.createTextNode(
+          `${c.shelterName || "Original shelter"} cancelled or changed its request. Pick a new drop-off or bring the items back.`
+        )
+      );
+      body.appendChild(banner);
     }
 
-    card.appendChild(
-      el("p", "meta", `Pickup: ${c.pointAddress} (${c.pointPhone})`)
+    body.appendChild(
+      createRouteStops([
+        {
+          label: "FROM · PICKUP HUB",
+          title: c.pointName,
+          subtitle: c.pointAddress,
+          phone: c.pointPhone,
+          marker: "dot",
+        },
+        isReroute
+          ? {
+              label: "WAS GOING TO",
+              title: c.shelterName,
+              subtitle: "Request cancelled",
+              cancelled: true,
+              marker: "pin",
+            }
+          : {
+              label: "TO · SHELTER DROP-OFF",
+              title: c.shelterName,
+              subtitle: c.shelterAddress,
+              phone: c.shelterPhone,
+              marker: "pin",
+            },
+      ])
     );
-    card.appendChild(
-      el("p", "meta", `Drop: ${c.shelterAddress} (${c.shelterPhone})`)
-    );
 
-    if (c.status === "CLAIMED") {
-      const actions = el("div", "row");
-      const cancelBtn = el("button", "btn btn-danger", "Cancel");
-      cancelBtn.type = "button";
-      cancelBtn.style.flex = "1";
-      cancelBtn.addEventListener("click", async () => {
-        try {
-          if (selectedClaim?.id === c.id) clearSelectedRoute("Claim is changing; select it again after refresh.");
-          await cancelClaim(c.id);
-          showToast("Claim cancelled and stock released.");
-          await syncSizeOptions(availFilterItem, availFilterSize, true);
-renderAll();
-        } catch (err) {
-          showToast(err.message, "error");
-          await syncSizeOptions(availFilterItem, availFilterSize, true);
-renderAll();
-        }
-      });
-      actions.appendChild(cancelBtn);
-      card.appendChild(actions);
+    if (["CLAIMED", "PICKED_UP"].includes(c.status)) {
+      const safe = el("div", "safeguard-note");
+      safe.appendChild(createSvgIcon("shield", 15));
+      safe.appendChild(
+        el("span", "", "Hand over at the gate or office. Do not photograph residents.")
+      );
+      body.appendChild(safe);
     }
 
-    if (c.status === "PICKED_UP") {
-      const actions = el("div", "row");
-      const rejectBtn = el("button", "btn btn-danger", "Reject & return to pickup");
-      rejectBtn.type = "button";
-      rejectBtn.style.flex = "1";
-      rejectBtn.addEventListener("click", async () => {
-        try {
-          if (selectedClaim?.id === c.id) clearSelectedRoute("Claim is changing; select it again after refresh.");
-          await rejectClaim(c.id);
-          showToast("Delivery rejected; returning items to pickup point.");
-          await syncSizeOptions(availFilterItem, availFilterSize, true);
-renderAll();
-        } catch (err) {
-          showToast(err.message, "error");
-          await syncSizeOptions(availFilterItem, availFilterSize, true);
-renderAll();
-        }
-      });
-      actions.appendChild(rejectBtn);
-      card.appendChild(actions);
-    }
-
-    if (c.status === "NEEDS_REROUTE") {
-      const banner = el("div", "banner-danger");
-      banner.appendChild(el("div", "", "This shelter no longer needs these items"));
-
+    if (isReroute) {
+      const rerouteWrap = el("div", "reroute-section");
       const options = await getRerouteOptions(c.id);
       if (generation !== drawGeneration) return;
       if (options.length > 0) {
-        banner.appendChild(
-          el("p", "meta", "Deliver elsewhere:")
+        rerouteWrap.appendChild(
+          el("p", "reroute-heading", "Deliver elsewhere (nearest shelters)")
         );
         for (const opt of options) {
           const optRow = el("div", "reroute-option");
           const info = document.createElement("div");
           info.appendChild(el("strong", "", opt.shelterName));
-          info.appendChild(el("div", "meta", Number.isFinite(opt.straightLineKm) ? `${opt.straightLineKm.toFixed(2)} km straight-line from original pickup` : "Distance from original pickup unavailable"));
+          const distText = Number.isFinite(opt.straightLineKm)
+            ? ` · ${opt.straightLineKm.toFixed(2)} km`
+            : "";
           info.appendChild(
-            el("div", "meta", `${opt.shelterArea} · ${opt.stillNeeded} still needed`)
+            el("div", "stop-meta", `${opt.shelterArea} · ${opt.stillNeeded} still needed${distText}`)
           );
 
-          const goBtn = el("button", "btn btn-primary", "Deliver elsewhere");
+          const goBtn = el("button", "btn btn-primary", "Deliver here");
           goBtn.type = "button";
           goBtn.addEventListener("click", async () => {
             try {
-              if (selectedClaim?.id === c.id) clearSelectedRoute("Claim is changing; select it again after refresh.");
+              if (selectedClaim?.id === c.id) {
+                clearSelectedRoute("Claim is changing; select it again after refresh.");
+              }
               await reroute(c.id, opt.needId);
               showToast(`Rerouted to ${opt.shelterName}.`);
-              await syncSizeOptions(availFilterItem, availFilterSize, true);
-renderAll();
+              syncSizeOptions(availFilterItem, availFilterSize, true);
+              await renderAll();
             } catch (err) {
               showToast(err.message, "error");
-              await syncSizeOptions(availFilterItem, availFilterSize, true);
-renderAll();
+              syncSizeOptions(availFilterItem, availFilterSize, true);
+              await renderAll();
             }
           });
 
           optRow.appendChild(info);
           optRow.appendChild(goBtn);
-          banner.appendChild(optRow);
+          rerouteWrap.appendChild(optRow);
         }
       }
 
@@ -623,21 +783,84 @@ renderAll();
       returnBtn.style.flex = "1";
       returnBtn.addEventListener("click", async () => {
         try {
-          if (selectedClaim?.id === c.id) clearSelectedRoute("Claim is changing; select it again after refresh.");
+          if (selectedClaim?.id === c.id) {
+            clearSelectedRoute("Claim is changing; select it again after refresh.");
+          }
           await startReturn(c.id);
           showToast("Marked as returning to collection point.");
-          await syncSizeOptions(availFilterItem, availFilterSize, true);
-renderAll();
+          syncSizeOptions(availFilterItem, availFilterSize, true);
+          await renderAll();
         } catch (err) {
           showToast(err.message, "error");
         }
       });
       returnRow.appendChild(returnBtn);
-      banner.appendChild(returnRow);
-
-      card.appendChild(banner);
+      rerouteWrap.appendChild(returnRow);
+      body.appendChild(rerouteWrap);
     }
 
+    if (["CLAIMED", "PICKED_UP"].includes(c.status)) {
+      const actions = el("div", "row-wrap");
+      const isSelected = selectedClaim?.id === c.id;
+      const mapButton = el(
+        "button",
+        `btn btn-secondary${isSelected ? " btn-route-active" : ""}`,
+        isSelected ? "Viewing route on chart" : "Show route on chart"
+      );
+      mapButton.type = "button";
+      mapButton.style.flex = "1";
+      mapButton.dataset.routeClaimId = c.id;
+      mapButton.prepend(createSvgIcon("route", 17));
+      mapButton.addEventListener("click", () => {
+        void selectClaim(c);
+      });
+      actions.appendChild(mapButton);
+
+      if (c.status === "CLAIMED") {
+        const cancelBtn = el("button", "btn btn-danger", "Release parcel");
+        cancelBtn.type = "button";
+        cancelBtn.addEventListener("click", async () => {
+          try {
+            if (selectedClaim?.id === c.id) {
+              clearSelectedRoute("Claim is changing; select it again after refresh.");
+            }
+            await cancelClaim(c.id);
+            showToast("Claim cancelled and stock released.");
+            syncSizeOptions(availFilterItem, availFilterSize, true);
+            await renderAll();
+          } catch (err) {
+            showToast(err.message, "error");
+            syncSizeOptions(availFilterItem, availFilterSize, true);
+            await renderAll();
+          }
+        });
+        actions.appendChild(cancelBtn);
+      } else {
+        const rejectBtn = el("button", "btn btn-danger", "Reject & return to pickup");
+        rejectBtn.type = "button";
+        rejectBtn.addEventListener("click", async () => {
+          try {
+            if (selectedClaim?.id === c.id) {
+              clearSelectedRoute("Claim is changing; select it again after refresh.");
+            }
+            await rejectClaim(c.id);
+            showToast("Delivery rejected; returning items to pickup point.");
+            syncSizeOptions(availFilterItem, availFilterSize, true);
+            await renderAll();
+          } catch (err) {
+            showToast(err.message, "error");
+            syncSizeOptions(availFilterItem, availFilterSize, true);
+            await renderAll();
+          }
+        });
+        actions.appendChild(rejectBtn);
+      }
+
+      body.appendChild(actions);
+    }
+
+    layout.appendChild(body);
+    card.appendChild(layout);
     pickupsList.appendChild(card);
   }
 
@@ -651,15 +874,21 @@ async function renderPickups() {
   if (generation !== claimsGeneration) return;
   cachedMyClaims = claims;
   if (selectedClaim) {
-    const current = claims.find((claim) => claim.id === selectedClaim.id);
-    if (!current || !["CLAIMED", "PICKED_UP"].includes(current.status) || claimIdentity(current) !== claimIdentity(selectedClaim)) clearSelectedRoute("Claim changed. Select an active claim to load a route.");
+    const current = claims.find((c) => c.id === selectedClaim.id);
+    if (
+      !current ||
+      !["CLAIMED", "PICKED_UP"].includes(current.status) ||
+      claimIdentity(current) !== claimIdentity(selectedClaim)
+    ) {
+      clearSelectedRoute("Claim changed. Select an active claim to load a route.");
+    }
   }
   await drawPickupsCards();
 }
 
 async function renderAll() {
   if (!session) return;
-  subtitleEl.textContent = `Signed in as ${session.name}`;
+  renderCourierPass();
   try {
     await Promise.all([renderAvailable(), renderPickups()]);
   } catch (err) {
@@ -670,7 +899,14 @@ async function renderAll() {
 tabAvailable.addEventListener("click", () => switchTab("available"));
 tabPickups.addEventListener("click", () => switchTab("pickups"));
 
-for (const input of [availFilterItem, availFilterSize, availFilterLocation, availFilterMinQty, availFilterMaxQty, availSort]) {
+for (const input of [
+  availFilterItem,
+  availFilterSize,
+  availFilterLocation,
+  availFilterMinQty,
+  availFilterMaxQty,
+  availSort,
+]) {
   input.addEventListener("input", () => {
     if (input === availFilterItem) {
       syncSizeOptions(availFilterItem, availFilterSize, true);
@@ -690,7 +926,13 @@ availFilterClear.addEventListener("click", () => {
   drawAvailableCards();
 });
 
-for (const input of [pickupFilterStatus, pickupFilterItem, pickupFilterLocation, pickupFilterMinQty, pickupFilterMaxQty]) {
+for (const input of [
+  pickupFilterStatus,
+  pickupFilterItem,
+  pickupFilterLocation,
+  pickupFilterMinQty,
+  pickupFilterMaxQty,
+]) {
   input.addEventListener("input", () => {
     void drawPickupsCards();
   });
@@ -712,11 +954,12 @@ switchLink.addEventListener("click", () => {
 });
 
 onDataChanged(() => {
-  if (pendingRouteId) clearSelectedRoute("Claim data is refreshing; select it again to load a route.");
+  if (pendingRouteId) {
+    clearSelectedRoute("Claim data is refreshing; select it again to load a route.");
+  }
   syncSizeOptions(availFilterItem, availFilterSize, true);
-renderAll();
+  void renderAll();
 });
 
 syncSizeOptions(availFilterItem, availFilterSize, true);
-renderAll();
-
+void renderAll();
