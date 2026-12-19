@@ -282,6 +282,10 @@ export async function markPickedUp(claimId) {
   });
 }
 
+export async function retryDeliveryEta(claimId) {
+  return apiFetch(`/claims/${encodeURIComponent(claimId)}/eta/retry`, { method: "POST" });
+}
+
 export async function markDelivered(claimId) {
   return apiFetch(`/claims/${encodeURIComponent(claimId)}/delivered`, {
     method: "POST",

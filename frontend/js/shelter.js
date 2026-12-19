@@ -7,6 +7,7 @@ import {
   changeNeedQty,
   cancelNeed,
   markDelivered,
+  retryDeliveryEta,
   rejectClaim,
   syncSizeOptions,
   onDataChanged,
@@ -45,6 +46,18 @@ if (!session || session.role !== "shelter") {
 
 let toastTimer = null;
 let needCart = [];
+let countdownTimer = null;
+const etaRetries = new Set();
+
+function updateCountdowns() {
+  for (const node of deliveriesList.querySelectorAll("[data-arrival]")) {
+    const arrival = Number(node.dataset.arrival);
+    const minutes = Math.ceil((arrival * 1000 - Date.now()) / 60000);
+    node.textContent = minutes > 0 ? `Estimated arrival in ${minutes} min` : "Overdue — awaiting delivery confirmation";
+  }
+}
+window.addEventListener("pagehide", () => clearInterval(countdownTimer));
+window.addEventListener("blanket-session-cleared", () => clearInterval(countdownTimer));
 
 function showToast(message, type = "success") {
   toastEl.textContent = message;
@@ -235,6 +248,45 @@ async function render() {
         }
         body.appendChild(contact);
 
+        if (d.collectionPointName) body.appendChild(el("div", "meta", `From ${d.collectionPointName}`));
+        const eta = el("div", "notice notice-blue");
+        if (d.status === "CLAIMED") {
+          eta.textContent = "Awaiting pickup";
+        } else if (d.status === "PICKED_UP" && d.deliveryEstimate) {
+          const estimate = d.deliveryEstimate;
+          const arrival = new Date(estimate.estimatedArrivalAt * 1000);
+          eta.appendChild(el("span", "", `Pickup-based estimate: ${arrival.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${(estimate.distanceMeters / 1000).toFixed(1)} km · `));
+          const countdown = el("span", "");
+          countdown.dataset.arrival = String(estimate.estimatedArrivalAt);
+          eta.appendChild(countdown);
+        } else if (d.status === "PICKED_UP") {
+          eta.textContent = "Arrival estimate unavailable";
+        } else if (d.status === "DELIVERED") {
+          eta.textContent = d.deliveredAt ? `Delivered ${new Date(d.deliveredAt * 1000).toLocaleString()}` : "Delivery confirmed";
+        }
+        if (eta.textContent || eta.childNodes.length) body.appendChild(eta);
+        if (d.etaRetryEligible && !d.deliveryEstimate) {
+          const retryBtn = el("button", "btn btn-secondary", etaRetries.has(d.id) ? "Calculating ETA…" : "Retry ETA");
+          retryBtn.type = "button";
+          retryBtn.disabled = etaRetries.has(d.id);
+          retryBtn.addEventListener("click", async () => {
+            if (etaRetries.has(d.id)) return;
+            etaRetries.add(d.id);
+            retryBtn.disabled = true;
+            retryBtn.textContent = "Calculating ETA…";
+            try {
+              await retryDeliveryEta(d.id);
+              showToast("Delivery estimate updated.");
+            } catch (err) {
+              showToast(err.message, "error");
+            } finally {
+              etaRetries.delete(d.id);
+              await render();
+            }
+          });
+          body.appendChild(retryBtn);
+        }
+
         if (d.status === "CLAIMED") {
           const actions = el("div", "row");
           const rejectBtn = el("button", "btn btn-danger", "Reject");
@@ -309,6 +361,8 @@ async function render() {
         deliveriesList.appendChild(card);
       }
     }
+    updateCountdowns();
+    if (!countdownTimer) countdownTimer = setInterval(updateCountdowns, 30000);
   } catch (err) {
     showToast(err.message, "error");
   }
