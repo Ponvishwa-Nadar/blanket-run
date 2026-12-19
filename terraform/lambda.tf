@@ -48,6 +48,15 @@ data "aws_iam_policy_document" "api_policy" {
   }
 
   statement {
+    actions = ["dynamodb:ConditionCheckItem"]
+    resources = [
+      aws_dynamodb_table.users.arn,
+      aws_dynamodb_table.lots.arn,
+      aws_dynamodb_table.needs.arn,
+    ]
+  }
+
+  statement {
     actions = ["dynamodb:Scan"]
     resources = [
       aws_dynamodb_table.users.arn,

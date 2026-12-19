@@ -1,10 +1,10 @@
-from decimal import Decimal
 import argparse
 import os
 import sys
+from datetime import UTC, datetime
+from decimal import Decimal
 
 import boto3
-
 from api import hash_password
 
 DEMO_USERS = [
@@ -323,12 +323,13 @@ def seed_all(password: str, prefix: str, region: str) -> None:
         )
         print(f"Seeded user: {u['email']} ({u['role']} -> {u['entityId']})")
 
+    seeded_at = datetime.now(UTC).isoformat()
     for lot in DEMO_LOTS:
-        lots_table.put_item(Item=lot)
+        lots_table.put_item(Item={**lot, "createdAt": lot.get("createdAt") or seeded_at})
         print(f"Seeded lot: {lot['id']} ({lot['item']} {lot['size']} x{lot['available']})")
 
     for need in DEMO_NEEDS:
-        needs_table.put_item(Item=need)
+        needs_table.put_item(Item={**need, "createdAt": need.get("createdAt") or seeded_at})
         print(f"Seeded need: {need['id']} ({need['shelterName']} - {need['item']} {need['size']} x{need['requested']})")
 
 
