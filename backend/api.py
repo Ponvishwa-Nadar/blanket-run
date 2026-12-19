@@ -763,6 +763,7 @@ def handle_get_my_claims(event: dict) -> dict:
                 "claimVersion": int(c.get("version", 0)),
                 "qty": qty,
                 "status": status,
+                "createdAt": c.get("createdAt", ""),
                 "expiresAt": _claim_expires_at(c),
                 "item": item,
                 "size": size,
@@ -907,17 +908,21 @@ def handle_get_point(event: dict) -> dict:
     needs_table = get_table(os.environ["NEEDS_TABLE"])
 
     all_lots = _scan_all(lots_table, ConsistentRead=True)
-    point_lots = [
-        {
-            "id": l["id"],
-            "pointId": l["pointId"],
-            "item": l["item"],
-            "size": l["size"],
-            "available": int(l.get("available", 0)),
-        }
-        for l in all_lots
-        if l.get("pointId") == point_id
-    ]
+    point_lots = sorted(
+        (
+            {
+                "id": l["id"],
+                "pointId": l["pointId"],
+                "item": l["item"],
+                "size": l["size"],
+                "available": int(l.get("available", 0)),
+                "createdAt": l.get("createdAt", ""),
+            }
+            for l in all_lots
+            if l.get("pointId") == point_id
+        ),
+        key=lambda l: (l["item"], l["size"], l["id"]),
+    )
     lots_by_id = {l["id"]: l for l in all_lots if l.get("pointId") == point_id}
     needs_by_id = {n["id"]: n for n in _scan_all(needs_table, ConsistentRead=True)}
 
@@ -934,6 +939,7 @@ def handle_get_point(event: dict) -> dict:
                 "lotId": c["lotId"],
                 "qty": int(c.get("qty", 0)),
                 "status": c.get("status", ""),
+                "createdAt": c.get("createdAt", ""),
                 "expiresAt": _claim_expires_at(c),
                 "item": lot.get("item", ""),
                 "size": lot.get("size", ""),
@@ -1012,8 +1018,10 @@ def handle_get_shelter(event: dict) -> dict:
                 "committed": committed,
                 "stillNeeded": max(0, requested - committed),
                 "status": n.get("status", "OPEN"),
+                "createdAt": n.get("createdAt", ""),
             }
         )
+    shelter_needs.sort(key=lambda n: (n.get("createdAt", ""), n["id"]), reverse=True)
 
     lots_by_id = {l["id"]: l for l in _scan_all(lots_table, ConsistentRead=True)}
     deliveries = [
@@ -1038,6 +1046,7 @@ def handle_get_shelter(event: dict) -> dict:
                 "tripId": c.get("tripId"),
                 "qty": int(c.get("qty", 0)),
                 "status": c.get("status", ""),
+                "createdAt": c.get("createdAt", ""),
                 "expiresAt": _claim_expires_at(c),
                 "item": lot.get("item", ""),
                 "size": lot.get("size", ""),
@@ -2411,6 +2420,7 @@ def handle_post_stock(event: dict) -> dict:
     }
     sample = point_lots[0] if point_lots else {}
 
+    created_at = datetime.fromtimestamp(int(time.time()), timezone.utc).isoformat()
     tx_items: list[dict] = []
     results: list[dict] = []
     for (item, size), qty in grouped.items():
@@ -2440,6 +2450,7 @@ def handle_post_stock(event: dict) -> dict:
                             "item": {"S": item},
                             "size": {"S": size},
                             "available": {"N": str(qty)},
+                            "createdAt": {"S": created_at},
                             "version": {"N": "1"},
                         },
                         "ConditionExpression": "attribute_not_exists(id)",
@@ -2491,6 +2502,7 @@ def handle_post_need(event: dict) -> dict:
     ]
     sample = shelter_needs[0] if shelter_needs else {}
     group_id = f"grp-{uuid.uuid4().hex[:12]}" if is_batch else None
+    created_at = datetime.fromtimestamp(int(time.time()), timezone.utc).isoformat()
 
     tx_items: list[dict] = []
     results: list[dict] = []
@@ -2508,6 +2520,7 @@ def handle_post_need(event: dict) -> dict:
             "requested": {"N": str(qty)},
             "committed": {"N": "0"},
             "status": {"S": "OPEN"},
+            "createdAt": {"S": created_at},
             "version": {"N": "1"},
         }
         if group_id:

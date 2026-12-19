@@ -77,11 +77,30 @@
       </div>
 
       <div class="org-main-col">
-        <h2 class="section-title">My needs</h2>
-        <section id="needs-list"></section>
+        <nav class="mode-tabs" aria-label="Shelter views">
+          <button id="tab-needs" type="button" class="mode-tab active">
+            <span>
+              <span class="mode-tab-title">My needs</span>
+              <span class="mode-tab-sub">Posted shelter requests</span>
+            </span>
+            <span id="needs-count-badge" class="tab-pill">0</span>
+          </button>
+          <button id="tab-deliveries" type="button" class="mode-tab">
+            <span>
+              <span class="mode-tab-title">Incoming deliveries</span>
+              <span class="mode-tab-sub">Claimed &amp; in-transit</span>
+            </span>
+            <span id="deliveries-count-badge" class="tab-pill">0</span>
+          </button>
+        </nav>
 
-        <h2 class="section-title">Incoming deliveries</h2>
-        <section id="deliveries-list"></section>
+        <section id="panel-needs">
+          <section id="needs-list"></section>
+        </section>
+
+        <section id="panel-deliveries" class="hidden">
+          <section id="deliveries-list"></section>
+        </section>
       </div>
     </div>
   </main>

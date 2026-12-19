@@ -555,6 +555,41 @@ export function createStampBadge(status) {
   return span;
 }
 
+export function formatDateGroupLabel(isoString) {
+  if (typeof isoString !== "string" || !isoString.trim()) return "Earlier";
+  const parsed = new Date(isoString);
+  if (Number.isNaN(parsed.getTime())) return "Earlier";
+
+  const dayStart = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()).getTime();
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const diffDays = Math.round((todayStart - dayStart) / 86_400_000);
+  const formatted = parsed.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+
+  if (diffDays === 0) return `Today · ${formatted}`;
+  if (diffDays === 1) return `Yesterday · ${formatted}`;
+  return formatted;
+}
+
+export function appendDateGroupedCards(container, items, getDateStr, renderCard) {
+  let currentGroup = null;
+  for (const item of items) {
+    const label = formatDateGroupLabel(getDateStr(item));
+    if (label !== currentGroup) {
+      currentGroup = label;
+      const heading = document.createElement("h3");
+      heading.className = "date-group-heading";
+      heading.textContent = label;
+      container.appendChild(heading);
+    }
+    container.appendChild(renderCard(item));
+  }
+}
+
 export function createCallPill(phone) {
   const link = document.createElement("a");
   link.className = "call-pill";

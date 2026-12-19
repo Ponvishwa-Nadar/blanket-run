@@ -14,6 +14,7 @@ import {
   createParcelStub,
   createStampBadge,
   createCallPill,
+  appendDateGroupedCards,
 } from "./api.js";
 import { createMap, validLocation } from "./map.js";
 
@@ -33,10 +34,27 @@ const stockQty = document.getElementById("stock-qty");
 const stockAddCartBtn = document.getElementById("stock-add-cart-btn");
 const stockSubmitBtn = document.getElementById("stock-submit-btn");
 const stockCartList = document.getElementById("stock-cart-list");
+const tabStock = document.getElementById("tab-stock");
+const tabClaims = document.getElementById("tab-claims");
+const stockCountBadge = document.getElementById("stock-count-badge");
+const claimsCountBadge = document.getElementById("claims-count-badge");
+const panelStock = document.getElementById("panel-stock");
+const panelClaims = document.getElementById("panel-claims");
 const stockList = document.getElementById("stock-list");
 const claimsList = document.getElementById("claims-list");
 const otherPointsList = document.getElementById("other-points-list");
 const toastEl = document.getElementById("toast");
+
+function setActiveTab(tab) {
+  const showStock = tab === "stock";
+  tabStock.classList.toggle("active", showStock);
+  tabClaims.classList.toggle("active", !showStock);
+  panelStock.classList.toggle("hidden", !showStock);
+  panelClaims.classList.toggle("hidden", showStock);
+}
+
+tabStock.addEventListener("click", () => setActiveTab("stock"));
+tabClaims.addEventListener("click", () => setActiveTab("claims"));
 
 const session = getSession();
 if (!session || session.role !== "point") {
@@ -200,39 +218,54 @@ async function render() {
     );
     const countdowns = [];
 
+    const totalUnits = data.lots.reduce((sum, lot) => sum + Number(lot.available || 0), 0);
+    stockCountBadge.textContent = String(data.lots.length);
+    claimsCountBadge.textContent = String(data.claims.length);
+
     stockList.replaceChildren();
     if (data.lots.length === 0) {
       stockList.appendChild(el("div", "card empty", "No stock at this point yet."));
     } else {
-      for (const lot of data.lots) {
-        const card = el("article", "parcel-card");
-        const layout = el("div", "parcel-layout");
+      const sortedLots = [...data.lots].sort(
+        (a, b) => a.item.localeCompare(b.item) || a.size.localeCompare(b.size)
+      );
+      const inventoryCard = el("article", "card inventory-card");
+      const invHeader = el("div", "inventory-header");
+      invHeader.appendChild(el("h3", "card-title", "Inventory"));
+      invHeader.appendChild(
+        el(
+          "span",
+          "meta",
+          `${totalUnits} ${totalUnits === 1 ? "unit" : "units"} across ${sortedLots.length} ${sortedLots.length === 1 ? "line" : "lines"}`
+        )
+      );
+      inventoryCard.appendChild(invHeader);
+
+      for (const lot of sortedLots) {
+        const row = el("div", "inventory-row");
+        const left = el("div", "inventory-item");
+        const iconWrap = el("span", "inventory-item-icon");
+        iconWrap.appendChild(createSvgIcon(lot.item === "blanket" ? "blanket" : "jacket", 18));
+        left.appendChild(iconWrap);
         const itemLabel = lot.item === "blanket" ? "Blankets" : "Jackets";
-        layout.appendChild(createParcelStub(lot.item, `${lot.available}×`, itemLabel, lot.size));
-
-        const body = el("div", "parcel-body");
-        const top = el("div", "parcel-top");
-        const headingWrap = document.createElement("div");
-        headingWrap.appendChild(el("span", "waybill-id", `LOT ${lot.id}`));
-        headingWrap.appendChild(el("h3", "parcel-title", `${itemLabel} (${lot.size})`));
-        top.appendChild(headingWrap);
-        top.appendChild(el("span", "stamp-distance", `${lot.available} available`));
-        body.appendChild(top);
-        body.appendChild(
-          el("p", "meta", "Available in bundle for volunteer claim.")
-        );
-
-        layout.appendChild(body);
-        card.appendChild(layout);
-        stockList.appendChild(card);
+        const textWrap = document.createElement("div");
+        textWrap.appendChild(el("div", "inventory-item-title", `${itemLabel} (${lot.size})`));
+        left.appendChild(textWrap);
+        row.appendChild(left);
+        row.appendChild(el("span", "inventory-qty-pill", `${lot.available} available`));
+        inventoryCard.appendChild(row);
       }
+      stockList.appendChild(inventoryCard);
     }
 
     claimsList.replaceChildren();
     if (data.claims.length === 0) {
       claimsList.appendChild(el("div", "card empty", "No claims from this point yet."));
     } else {
-      for (const c of data.claims) {
+      const sortedClaims = [...data.claims].sort((a, b) =>
+        (b.createdAt || "").localeCompare(a.createdAt || "")
+      );
+      appendDateGroupedCards(claimsList, sortedClaims, (c) => c.createdAt, (c) => {
         const card = el("article", "parcel-card");
         const layout = el("div", "parcel-layout");
         const stubLabel = c.item === "blanket" ? "Blankets" : "Jackets";
@@ -344,8 +377,8 @@ async function render() {
 
         layout.appendChild(body);
         card.appendChild(layout);
-        claimsList.appendChild(card);
-      }
+        return card;
+      });
     }
 
     if (otherPointsList) {

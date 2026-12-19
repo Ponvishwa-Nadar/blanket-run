@@ -17,6 +17,7 @@ import {
   createParcelStub,
   createStampBadge,
   createRouteStops,
+  formatDateGroupLabel,
 } from "./api.js";
 import { createMap, validLocation } from "./map.js";
 
@@ -683,7 +684,12 @@ async function drawPickupsCards() {
     return;
   }
 
-  for (const c of filtered) {
+  const sortedClaims = [...filtered].sort((a, b) =>
+    (b.createdAt || "").localeCompare(a.createdAt || "")
+  );
+
+  let currentGroup = null;
+  for (const c of sortedClaims) {
     const isReroute = c.status === "NEEDS_REROUTE";
     const card = el(
       "article",
@@ -906,6 +912,11 @@ async function drawPickupsCards() {
       body.appendChild(actions);
     }
 
+    const dateLabel = formatDateGroupLabel(c.createdAt);
+    if (dateLabel !== currentGroup) {
+      currentGroup = dateLabel;
+      pickupsList.appendChild(el("h3", "date-group-heading", dateLabel));
+    }
     layout.appendChild(body);
     card.appendChild(layout);
     pickupsList.appendChild(card);

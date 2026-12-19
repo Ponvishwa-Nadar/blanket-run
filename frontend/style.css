@@ -253,8 +253,98 @@ body {
 .pickups-split,
 .org-split {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
+}
+
+.pickups-list-col,
+.org-main-col,
+.sticky-side-col {
+  min-width: 0;
+}
+
+.date-group-heading {
+  margin: 18px 0 10px;
+  padding-bottom: 6px;
+  border-bottom: 1.5px dashed var(--kraft-border);
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-muted);
+}
+
+.date-group-heading:first-child {
+  margin-top: 2px;
+}
+
+.inventory-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.inventory-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 13px 16px;
+  background: var(--paper-deep);
+  border-bottom: 1.5px solid var(--kraft-border);
+}
+
+.inventory-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px dashed var(--kraft-border);
+}
+
+.inventory-row:last-child {
+  border-bottom: 0;
+}
+
+.inventory-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.inventory-item-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid var(--kraft-border);
+  background: var(--paper);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+  flex-shrink: 0;
+}
+
+.inventory-item-title {
+  font-weight: 800;
+  font-size: 0.96rem;
+  color: var(--ink);
+}
+
+.inventory-qty-pill {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--pine);
+  background: #eaf4ee;
+  border: 1px solid #b6d6c3;
+  padding: 4px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .section-title {
@@ -361,7 +451,7 @@ body {
 
 .parcel-layout {
   display: grid;
-  grid-template-columns: 102px 1fr;
+  grid-template-columns: 102px minmax(0, 1fr);
 }
 
 .parcel-stub {
@@ -454,10 +544,16 @@ body {
 
 .parcel-top {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-start;
   gap: 8px;
   margin-bottom: 10px;
+}
+
+.parcel-top > div:first-child {
+  min-width: 0;
+  flex: 1 1 160px;
 }
 
 .waybill-id {
@@ -465,6 +561,8 @@ body {
   font-family: var(--mono);
   font-size: 0.71rem;
   color: var(--ink-muted);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .parcel-title {
@@ -912,10 +1010,16 @@ button:disabled {
 /* Map Dispatch Card & Controls */
 .map-card-header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-start;
   gap: 10px;
   margin-bottom: 10px;
+}
+
+.map-card-header > div:first-child {
+  min-width: 0;
+  flex: 1 1 180px;
 }
 
 .map-status-pill {
@@ -927,7 +1031,8 @@ button:disabled {
   background: var(--paper-deep);
   border: 1px solid var(--kraft-border);
   color: var(--wool);
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
 }
 
 .map-status-pill:empty {

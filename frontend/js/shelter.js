@@ -16,6 +16,7 @@ import {
   createParcelStub,
   createStampBadge,
   createCallPill,
+  appendDateGroupedCards,
 } from "./api.js";
 import { createMap, validLocation } from "./map.js";
 
@@ -35,9 +36,26 @@ const needQty = document.getElementById("need-qty");
 const needAddCartBtn = document.getElementById("need-add-cart-btn");
 const needSubmitBtn = document.getElementById("need-submit-btn");
 const needCartList = document.getElementById("need-cart-list");
+const tabNeeds = document.getElementById("tab-needs");
+const tabDeliveries = document.getElementById("tab-deliveries");
+const needsCountBadge = document.getElementById("needs-count-badge");
+const deliveriesCountBadge = document.getElementById("deliveries-count-badge");
+const panelNeeds = document.getElementById("panel-needs");
+const panelDeliveries = document.getElementById("panel-deliveries");
 const needsList = document.getElementById("needs-list");
 const deliveriesList = document.getElementById("deliveries-list");
 const toastEl = document.getElementById("toast");
+
+function setActiveTab(tab) {
+  const showNeeds = tab === "needs";
+  tabNeeds.classList.toggle("active", showNeeds);
+  tabDeliveries.classList.toggle("active", !showNeeds);
+  panelNeeds.classList.toggle("hidden", !showNeeds);
+  panelDeliveries.classList.toggle("hidden", showNeeds);
+}
+
+tabNeeds.addEventListener("click", () => setActiveTab("needs"));
+tabDeliveries.addEventListener("click", () => setActiveTab("deliveries"));
 
 const session = getSession();
 if (!session || session.role !== "shelter") {
@@ -128,11 +146,17 @@ async function render() {
       el("span", "", data.shelter.name)
     );
 
+    needsCountBadge.textContent = String(data.needs.length);
+    deliveriesCountBadge.textContent = String(data.deliveries.length);
+
     needsList.replaceChildren();
     if (data.needs.length === 0) {
       needsList.appendChild(el("div", "card empty", "No needs posted yet."));
     } else {
-      for (const n of data.needs) {
+      const sortedNeeds = [...data.needs].sort((a, b) =>
+        (b.createdAt || "").localeCompare(a.createdAt || "")
+      );
+      appendDateGroupedCards(needsList, sortedNeeds, (n) => n.createdAt, (n) => {
         const card = el("article", "parcel-card");
         const layout = el("div", "parcel-layout");
         const itemLabel = n.item === "blanket" ? "Blankets" : "Jackets";
@@ -214,15 +238,18 @@ async function render() {
 
         layout.appendChild(body);
         card.appendChild(layout);
-        needsList.appendChild(card);
-      }
+        return card;
+      });
     }
 
     deliveriesList.replaceChildren();
     if (data.deliveries.length === 0) {
       deliveriesList.appendChild(el("div", "card empty", "No incoming deliveries yet."));
     } else {
-      for (const d of data.deliveries) {
+      const sortedDeliveries = [...data.deliveries].sort((a, b) =>
+        (b.createdAt || "").localeCompare(a.createdAt || "")
+      );
+      appendDateGroupedCards(deliveriesList, sortedDeliveries, (d) => d.createdAt, (d) => {
         const card = el("article", "parcel-card");
         const layout = el("div", "parcel-layout");
         const stubLabel = d.item === "blanket" ? "Blankets" : "Jackets";
@@ -360,8 +387,8 @@ async function render() {
 
         layout.appendChild(body);
         card.appendChild(layout);
-        deliveriesList.appendChild(card);
-      }
+        return card;
+      });
     }
     updateCountdowns();
     if (!countdownTimer) countdownTimer = setInterval(updateCountdowns, 30000);

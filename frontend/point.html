@@ -78,14 +78,34 @@
       </div>
 
       <div class="org-main-col">
-        <h2 class="section-title">Stock at this point</h2>
-        <section id="stock-list"></section>
+        <nav class="mode-tabs" aria-label="Collection point views">
+          <button id="tab-stock" type="button" class="mode-tab active">
+            <span>
+              <span class="mode-tab-title">Stock &amp; hubs</span>
+              <span class="mode-tab-sub">Current inventory &amp; network</span>
+            </span>
+            <span id="stock-count-badge" class="tab-pill">0</span>
+          </button>
+          <button id="tab-claims" type="button" class="mode-tab">
+            <span>
+              <span class="mode-tab-title">Claims &amp; pickups</span>
+              <span class="mode-tab-sub">Confirm handovers &amp; returns</span>
+            </span>
+            <span id="claims-count-badge" class="tab-pill">0</span>
+          </button>
+        </nav>
 
-        <h2 class="section-title">Claims from this point</h2>
-        <section id="claims-list"></section>
+        <section id="panel-stock">
+          <h2 class="section-title">Stock at this point</h2>
+          <section id="stock-list"></section>
 
-        <h2 class="section-title">Other collection points</h2>
-        <section id="other-points-list"></section>
+          <h2 class="section-title">Other collection points</h2>
+          <section id="other-points-list"></section>
+        </section>
+
+        <section id="panel-claims" class="hidden">
+          <section id="claims-list"></section>
+        </section>
       </div>
     </div>
   </main>
