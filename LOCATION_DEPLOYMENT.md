@@ -9,20 +9,21 @@ has been applied or tested against the deployed environment as part of this revi
 
 Authenticated volunteers see advisory straight-line distances and, for their own
 eligible claims, can request a pickup-to-current-shelter car route. This is not live
-tracking. Point and shelter maps show only their own canonical location. Existing
+tracking. Shelter maps show their own canonical location; the point directory also
+shows other collection points and their available inventory and locations. Existing
 records without coordinates and the address-based workflow remain usable. Places V2
 geocoding is an administrative helper only; no registration endpoint was added.
 The 14 Pune entries are illustrative fixtures, not verified organisations.
 
 Use the intended AWS account and region (`ap-south-1` by default), AWS CLI v2,
 Terraform >= 1.9, Python 3.12, uv, and a browser with WebGL. Run from PowerShell;
-commands below start in the repository's `aws/` directory. Install the exact locked
+commands below start in the repository root. Install the exact locked
 environment with `uv sync --locked`. Ensure credentials are configured outside source
 control and the deployment operator has the necessary AWS permissions.
 
 ## 2. Build and review infrastructure
 
-From `aws/`:
+From the repository root:
 
 ```powershell
 uv sync --locked
@@ -42,7 +43,8 @@ The build writes `build/backend.zip` with Python 3.12 x86_64-targeted production
 dependencies and checks imports and V2 models locally. Terraform hashes that ZIP for
 both `api.handler` and `realtime.handler`; rebuild after any backend or lockfile change.
 Inspect the plan, target account and workspace before proceeding: the protected
-`GET /claims/{id}/route`, users-table scan permission, regional Places/Routes provider
+`GET /claims/{id}/route` and `POST /claims/{id}/eta/retry`, DynamoDB condition checks,
+users-table scan permission, regional Places/Routes provider
 permissions and Lambda code updates should be present. Watch for unexpected table,
 API, JWT secret, endpoint, role, stream, or architecture changes. The plan may contain
 sensitive values; keep it local and remove it using the owner's normal cleanup process.
@@ -128,7 +130,7 @@ reviewed mapping (replace the entity ID; do not assume a name match):
 {"CP-1": "EXISTING_POINT_ENTITY_ID"}
 ```
 
-Dry run from `aws/`, replacing the table name. This scans the users table and checks
+Dry run from the repository root, replacing the table name. This scans the users table and checks
 the fixture, role, unique entity ID, valid coordinates and that no location exists;
 it prints the area, coordinates and provenance without writing:
 
@@ -159,7 +161,7 @@ account creation are outside this release.
 ## 6. Package and manually upload frontend
 
 After reviewing the generated endpoints and adding the restricted map configuration,
-run from `aws/`:
+run from the repository root:
 
 ```powershell
 uv run python scripts/package_frontend.py
@@ -182,8 +184,9 @@ Perform these checks only in an approved isolated environment with controlled te
 
 - Verify sign-in, item-dependent sizes, stock, needs and claim lifecycle; test a record
   without coordinates and confirm no workflow depends on the map.
-- Confirm pre-claim cards contain no exact coordinates or contacts and show advisory
-  straight-line sorting; check point/shelter maps show only the user's own location.
+- Confirm pre-claim availability cards contain no exact coordinates or contacts and show
+  advisory straight-line sorting; check shelter and point-directory location visibility
+  matches the intended role-specific response.
 - Select an owned active claim, inspect map attribution and markers, then compare route
   distance/ETA and current destination with the response. Confirm another volunteer
   cannot obtain the route. Exercise expiration, reroute, return and terminal states.
@@ -191,6 +194,10 @@ Perform these checks only in an approved isolated environment with controlled te
   recreation. Test rapid selection, unavailable tiles, an expired key, missing locations,
   mobile layout and keyboard controls. Inspect network requests to confirm the key is sent
   only to the regional Maps endpoint and is not authorized for Places or Routes.
+- Confirm a multi-item cart creates separate needs and bundle claims, and each pickup
+  produces a claim-specific best-effort ETA. Test unavailable estimates, the receiving
+  shelter's retry and cooldown, delivery, and reroute invalidation. A trip ID does not
+  establish a shared physical leg, pickup time or ETA; no live GPS is collected.
 - Confirm Places/Routes IAM scopes, Lambda logs and service quotas. Map tiles, route
   requests and persisted geocoding can incur separate charges; monitor usage.
 
