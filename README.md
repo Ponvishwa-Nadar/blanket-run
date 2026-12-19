@@ -198,3 +198,20 @@ deployment, apply the protected API route and IAM condition-check changes, then
 verify routing access, pickup latency, recovery, the shelter display and
 realtime updates against real configured organisations and AWS Location; do not
 infer live behavior from offline tests.
+# Carts, trips, and delivery estimates
+
+Shelters can post a cart of item-and-size lines together. Each line remains an
+independent need with its own requested and committed quantities. A volunteer
+may reserve several lines atomically as a bundle; the resulting claims share a
+`tripId`, while `requestGroupId` identifies the originating need cart. Partial
+fulfilment and multiple trips therefore remain visible as separate claims.
+
+Pickup and delivery are currently confirmed per claim, not as an atomic trip.
+Each confirmed pickup gets its own best-effort pickup-based ETA and only that
+claim's shelter can see or retry it. A bundle can contain different endpoints,
+and claims can be confirmed at different times, so a shared `tripId` does not
+prove a common physical leg or a common departure time. The application does
+not copy an ETA to unconfirmed claims or promise identical ETAs across a bundle;
+it may make one routing request per confirmed claim. A future explicit trip-leg
+model would be needed for a single shared route estimate. Existing records need
+no migration; missing group, trip, or ETA metadata remains optional.

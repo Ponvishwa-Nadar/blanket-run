@@ -50,7 +50,8 @@
           </div>
           <div id="organisation-map" class="location-map" aria-label="Collection point location"></div>
           <div class="map-legend" aria-hidden="true">
-            <span class="legend-item"><span class="legend-dot-point"></span> Pickup hub</span>
+            <span class="legend-item"><span class="legend-dot-point"></span> Your hub</span>
+            <span class="legend-item"><span class="legend-dot-other-point"></span> Other collection points</span>
           </div>
         </section>
 
@@ -67,7 +68,11 @@
               </select>
               <input id="stock-qty" type="number" min="1" value="5" aria-label="Quantity" />
             </div>
-            <button type="submit" class="btn btn-primary" style="width: 100%;">Add stock</button>
+            <div class="row-wrap" style="margin-top: 0;">
+              <button id="stock-add-cart-btn" type="button" class="btn btn-secondary" style="flex: 1;">Add to list</button>
+              <button id="stock-submit-btn" type="submit" class="btn btn-primary" style="flex: 1;">Add stock</button>
+            </div>
+            <div id="stock-cart-list" class="cart-list" aria-live="polite"></div>
           </form>
         </section>
       </div>
@@ -78,6 +83,9 @@
 
         <h2 class="section-title">Claims from this point</h2>
         <section id="claims-list"></section>
+
+        <h2 class="section-title">Other collection points</h2>
+        <section id="other-points-list"></section>
       </div>
     </div>
   </main>

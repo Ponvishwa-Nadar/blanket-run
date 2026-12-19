@@ -3,7 +3,7 @@ import {
   clearSession,
   getAvailable,
   getMyClaims,
-  claim,
+  claimBundle,
   cancelClaim,
   rejectClaim,
   getRerouteOptions,
@@ -169,10 +169,16 @@ function isPendingClaim(value) {
     value &&
     typeof value.idempotencyKey === "string" &&
     /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value.idempotencyKey) &&
-    typeof value.lotId === "string" &&
-    typeof value.needId === "string" &&
-    Number.isSafeInteger(value.qty) &&
-    value.qty > 0
+    Array.isArray(value.items) &&
+    value.items.length > 0 &&
+    value.items.every(
+      (entry) =>
+        entry &&
+        typeof entry.lotId === "string" &&
+        typeof entry.needId === "string" &&
+        Number.isSafeInteger(entry.qty) &&
+        entry.qty > 0
+    )
   );
 }
 
@@ -211,8 +217,11 @@ function persistPendingClaimActions() {
   }
 }
 
-function claimActionId(lotId, needId) {
-  return JSON.stringify([lotId, needId]);
+function bundleActionId(items) {
+  const keys = items
+    .map((entry) => [entry.lotId, entry.needId])
+    .sort((a, b) => `${a[0]}:${a[1]}`.localeCompare(`${b[0]}:${b[1]}`));
+  return JSON.stringify(keys);
 }
 
 function createIdempotencyKey() {
@@ -232,19 +241,14 @@ async function submitClaimRequest(actionId, request, button) {
   button.textContent = "Claiming…";
 
   try {
-    const result = await claim(
-      request.lotId,
-      request.needId,
-      request.qty,
-      request.idempotencyKey
-    );
+    const result = await claimBundle(request.items, request.idempotencyKey);
     pendingClaimActions.delete(actionId);
     persistPendingClaimActions();
     inFlightClaimActions.delete(actionId);
     showToast(
       result.idempotentReplay
-        ? `Existing claim confirmed (${result.status}); no new reservation was created.`
-        : "Claimed! Check My Delivery Bag."
+        ? "Existing trip bundle claim confirmed; no duplicate reservation created."
+        : "Trip bundle claimed! Check My Delivery Bag."
     );
     syncSizeOptions(availFilterItem, availFilterSize, true);
     await renderAll();
@@ -282,10 +286,11 @@ function pendingClaimCard() {
   card.appendChild(el("h2", "card-title", "Claim requests awaiting confirmation"));
   for (const [actionId, request] of pendingClaimActions) {
     const row = el("div", "row");
+    const total = request.items.reduce((sum, entry) => sum + entry.qty, 0);
     const description = el(
       "p",
       "meta",
-      `${request.qty} items for need ${request.needId}. Retry with the same request key.`
+      `${request.label || `${total} items`} (${request.items.length} lines). Retry with the same request key.`
     );
     description.style.flex = "1";
     const button = el(
@@ -310,7 +315,7 @@ let activeTab = "available";
 let toastTimer = null;
 let expiryTimer = null;
 const expiryRefreshAttempts = new Set();
-let cachedAvailableCards = [];
+let cachedAvailableBundles = [];
 let cachedMyClaims = [];
 
 function parseOptionalQty(input) {
@@ -430,7 +435,7 @@ function drawAvailableCards() {
   const pendingCard = pendingClaimCard();
   if (pendingCard) availableList.appendChild(pendingCard);
 
-  availCountBadge.textContent = String(cachedAvailableCards.length);
+  availCountBadge.textContent = String(cachedAvailableBundles.length);
 
   const itemFilter = availFilterItem.value;
   const sizeFilter = availFilterSize.value;
@@ -438,111 +443,147 @@ function drawAvailableCards() {
   const minQty = parseOptionalQty(availFilterMinQty);
   const maxQty = parseOptionalQty(availFilterMaxQty);
 
-  const filtered = cachedAvailableCards.filter((card) => {
-    if (itemFilter && card.item !== itemFilter) return false;
-    if (sizeFilter && card.size !== sizeFilter) return false;
-    if (minQty !== null && card.maxClaim < minQty) return false;
-    if (maxQty !== null && card.maxClaim > maxQty) return false;
+  const filtered = cachedAvailableBundles.filter((bundle) => {
+    if (itemFilter && !bundle.items.some((entry) => entry.item === itemFilter)) return false;
+    if (sizeFilter && !bundle.items.some((entry) => entry.size === sizeFilter)) return false;
+    if (minQty !== null && bundle.totalQty < minQty) return false;
+    if (maxQty !== null && bundle.totalQty > maxQty) return false;
     return matchesLocationText(
       locationFilter,
-      card.shelterArea,
-      card.shelterName,
-      card.pointName
+      bundle.shelterArea,
+      bundle.shelterName,
+      bundle.pointName
     );
   });
+
   if (availSort.value === "distance") {
     filtered.sort((a, b) => {
       const left = Number.isFinite(a.straightLineKm) ? a.straightLineKm : Infinity;
       const right = Number.isFinite(b.straightLineKm) ? b.straightLineKm : Infinity;
       return (
         left - right ||
-        String(a.needId).localeCompare(String(b.needId)) ||
-        String(a.lotId).localeCompare(String(b.lotId))
+        a.totalTripsForShelter - b.totalTripsForShelter ||
+        a.tripNumber - b.tripNumber
+      );
+    });
+  } else {
+    filtered.sort((a, b) => {
+      const left = Number.isFinite(a.straightLineKm) ? a.straightLineKm : Infinity;
+      const right = Number.isFinite(b.straightLineKm) ? b.straightLineKm : Infinity;
+      return (
+        a.totalTripsForShelter - b.totalTripsForShelter ||
+        a.tripNumber - b.tripNumber ||
+        left - right ||
+        b.totalQty - a.totalQty
       );
     });
   }
 
   availFilterCount.textContent =
-    cachedAvailableCards.length === 0
-      ? "0 matching needs"
-      : `Showing ${filtered.length} of ${cachedAvailableCards.length}`;
+    cachedAvailableBundles.length === 0
+      ? "0 matching trips"
+      : `Showing ${filtered.length} of ${cachedAvailableBundles.length} trips`;
 
   if (filtered.length === 0) {
     const empty = el(
       "div",
       "card empty",
-      cachedAvailableCards.length === 0
+      cachedAvailableBundles.length === 0
         ? "No matching open needs right now."
-        : "No available needs match your filters."
+        : "No trip bundles match your filters."
     );
     availableList.appendChild(empty);
     return;
   }
 
-  for (const item of filtered) {
+  for (const bundle of filtered) {
     const card = el("article", "parcel-card");
     const layout = el("div", "parcel-layout");
-    const itemTitle = item.item === "blanket" ? "Blankets" : "Jackets";
-    layout.appendChild(createParcelStub(item.item, `${item.maxClaim}×`, itemTitle, item.size));
+    const firstItem = bundle.items[0]?.item || "blanket";
+    const distinctKinds = new Set(bundle.items.map((entry) => entry.item));
+    const stubTitle =
+      distinctKinds.size > 1
+        ? "Mixed"
+        : firstItem === "blanket"
+        ? "Blankets"
+        : "Jackets";
+    const tripBadgeText =
+      bundle.totalTripsForShelter === 1
+        ? "1 trip"
+        : `Trip ${bundle.tripNumber}/${bundle.totalTripsForShelter}`;
+    layout.appendChild(
+      createParcelStub(firstItem, `${bundle.totalQty}×`, stubTitle, tripBadgeText)
+    );
 
     const body = el("div", "parcel-body");
     const top = el("div", "parcel-top");
     const headingWrap = document.createElement("div");
     headingWrap.appendChild(
-      el("span", "waybill-id", `LOT ${item.lotId} → NEED ${item.needId}`)
+      el(
+        "span",
+        "waybill-id",
+        `TRIP ${bundle.tripNumber} OF ${bundle.totalTripsForShelter} · ${bundle.items.length} ${bundle.items.length === 1 ? "line" : "lines"}`
+      )
     );
-    headingWrap.appendChild(el("h2", "parcel-title", item.shelterName));
+    headingWrap.appendChild(el("h2", "parcel-title", bundle.shelterName));
     top.appendChild(headingWrap);
-    if (Number.isFinite(item.straightLineKm)) {
-      top.appendChild(
-        el("span", "stamp-distance", `${item.straightLineKm.toFixed(2)} km apart`)
+
+    const badgeWrap = document.createElement("div");
+    badgeWrap.style.display = "flex";
+    badgeWrap.style.flexWrap = "wrap";
+    badgeWrap.style.gap = "6px";
+    badgeWrap.style.justifyContent = "flex-end";
+    badgeWrap.appendChild(
+      el(
+        "span",
+        `stamp ${bundle.totalTripsForShelter === 1 ? "stamp-trip-single" : "stamp-trip-multi"}`,
+        bundle.totalTripsForShelter === 1
+          ? "1 trip fulfills shelter"
+          : `Trip ${bundle.tripNumber} of ${bundle.totalTripsForShelter}`
+      )
+    );
+    if (Number.isFinite(bundle.straightLineKm)) {
+      badgeWrap.appendChild(
+        el("span", "stamp-distance", `${bundle.straightLineKm.toFixed(2)} km apart`)
       );
     }
+    top.appendChild(badgeWrap);
     body.appendChild(top);
 
     body.appendChild(
       createRouteStops([
         {
-          label: "Pick up donated parcel at",
-          title: item.pointName,
-          subtitle: `${item.lotAvailable} ready in bundle`,
+          label: "Pick up whole bundle at",
+          title: bundle.pointName,
+          subtitle: `${bundle.totalQty} total items ready`,
           marker: "dot",
         },
         {
           label: "Deliver to shelter",
-          title: `${item.shelterName} · ${item.shelterArea}`,
+          title: `${bundle.shelterName} · ${bundle.shelterArea}`,
           subtitle: "Exact address & gate phone unlock on claim",
           marker: "pin",
         },
       ])
     );
 
-    const meter = el("div", "need-meter");
-    const labels = el("div", "need-meter-labels");
-    labels.appendChild(el("span", "", `Still needed: ${item.stillNeeded}`));
-    labels.appendChild(el("span", "", `Available here: ${item.lotAvailable}`));
-    meter.appendChild(labels);
-    const track = el("div", "meter-track");
-    const fill = el("div", "meter-fill");
-    const ratio = item.stillNeeded > 0 ? Math.min(100, Math.round((item.maxClaim / item.stillNeeded) * 100)) : 100;
-    fill.style.width = `${Math.max(12, ratio)}%`;
-    track.appendChild(fill);
-    meter.appendChild(track);
-    body.appendChild(meter);
+    const itemsList = el("div", "bundle-items-list");
+    for (const entry of bundle.items) {
+      const chip = el("span", "bundle-item-chip");
+      chip.appendChild(el("strong", "", `${entry.qty}×`));
+      chip.appendChild(
+        document.createTextNode(`${entry.item} (${entry.size})`)
+      );
+      itemsList.appendChild(chip);
+    }
+    body.appendChild(itemsList);
 
     const row = el("div", "row");
-    const qtyInput = document.createElement("input");
-    qtyInput.type = "number";
-    qtyInput.min = "1";
-    qtyInput.max = String(item.maxClaim);
-    qtyInput.value = String(item.maxClaim);
-    qtyInput.className = "qty-input";
-    qtyInput.setAttribute("aria-label", "Claim quantity");
-    const actionId = claimActionId(item.lotId, item.needId);
+    const actionId = bundleActionId(bundle.items);
     const pendingAction = pendingClaimActions.get(actionId);
     if (pendingAction) {
       body.appendChild(
-        el("p", "meta", "A request for this need is awaiting confirmation above.")
+        el("p", "meta", "A request for this bundle is awaiting confirmation above.")
       );
       layout.appendChild(body);
       card.appendChild(layout);
@@ -550,18 +591,24 @@ function drawAvailableCards() {
       continue;
     }
 
-    const claimBtn = el("button", "btn btn-primary", "Claim parcel to deliver");
+    const claimBtn = el(
+      "button",
+      "btn btn-primary",
+      `Claim whole bundle (${bundle.totalQty} ${bundle.totalQty === 1 ? "item" : "items"})`
+    );
     claimBtn.type = "button";
     claimBtn.style.flex = "1";
     claimBtn.dataset.claimAction = actionId;
     claimBtn.addEventListener("click", async () => {
       try {
-        const qty = Number(qtyInput.value);
         const request = {
           idempotencyKey: createIdempotencyKey(),
-          lotId: item.lotId,
-          needId: item.needId,
-          qty,
+          label: `${bundle.pointName} → ${bundle.shelterName} (${bundle.totalQty} items)`,
+          items: bundle.items.map((entry) => ({
+            lotId: entry.lotId,
+            needId: entry.needId,
+            qty: entry.qty,
+          })),
         };
         pendingClaimActions.set(actionId, request);
         persistPendingClaimActions();
@@ -571,7 +618,6 @@ function drawAvailableCards() {
       }
     });
 
-    row.appendChild(qtyInput);
     row.appendChild(claimBtn);
     body.appendChild(row);
     layout.appendChild(body);
@@ -582,9 +628,9 @@ function drawAvailableCards() {
 
 async function renderAvailable() {
   const generation = ++availableGeneration;
-  const cards = await getAvailable();
+  const bundles = await getAvailable({ view: "trips" });
   if (generation !== availableGeneration) return;
-  cachedAvailableCards = cards;
+  cachedAvailableBundles = bundles;
   drawAvailableCards();
 }
 
@@ -650,7 +696,8 @@ async function drawPickupsCards() {
     const body = el("div", "parcel-body");
     const top = el("div", "parcel-top");
     const titleWrap = document.createElement("div");
-    titleWrap.appendChild(el("span", "waybill-id", `WAYBILL ${c.id}`));
+    const tripSuffix = c.tripId ? ` · ${c.tripId}` : "";
+    titleWrap.appendChild(el("span", "waybill-id", `WAYBILL ${c.id}${tripSuffix}`));
     titleWrap.appendChild(
       el(
         "h2",

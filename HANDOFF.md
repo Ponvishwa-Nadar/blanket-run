@@ -228,3 +228,16 @@ latency and realtime dashboard refresh after deployment.
 Estimates describe travel from the pickup point, not live GPS. Future grouped
 requests must display estimates per claim, and future navigation must use a new
 source and an authorized current origin rather than reusing pickup coordinates.
+# Cart and ETA integration
+
+Batch need creation writes individual item/size needs with a request group ID;
+bundle reservation writes individual claims with a shared trip ID. Shelter
+responses expose these optional identifiers while retaining per-need quantities
+and per-claim statuses and estimates. Point pickup and shelter delivery remain
+individual claim operations: bundle membership alone does not establish a shared
+physical route, pickup confirmation, or current volunteer position. Therefore
+each confirmed claim independently invokes the existing best-effort ETA logic;
+there is no grouped pickup endpoint or shared ETA cache. This can result in
+duplicate route requests for similar legs and different estimates within a
+bundle. Do not propagate an ETA to unconfirmed or rerouted claims. Old records
+remain usable without a migration.
