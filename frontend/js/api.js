@@ -262,6 +262,14 @@ export async function claim(lotId, needId, qty, idempotencyKey) {
   });
 }
 
+export async function claimBundle(items, idempotencyKey) {
+  return apiFetch("/claims", {
+    method: "POST",
+    body: JSON.stringify({ items }),
+    headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {},
+  });
+}
+
 export async function cancelClaim(claimId) {
   return apiFetch(`/claims/${encodeURIComponent(claimId)}/cancel`, {
     method: "POST",
@@ -272,6 +280,10 @@ export async function markPickedUp(claimId) {
   return apiFetch(`/claims/${encodeURIComponent(claimId)}/picked-up`, {
     method: "POST",
   });
+}
+
+export async function retryDeliveryEta(claimId) {
+  return apiFetch(`/claims/${encodeURIComponent(claimId)}/eta/retry`, { method: "POST" });
 }
 
 export async function markDelivered(claimId) {
@@ -312,10 +324,24 @@ export async function addStock(_pointId, item, size, qty) {
   });
 }
 
+export async function addStockBatch(items) {
+  return apiFetch("/stock", {
+    method: "POST",
+    body: JSON.stringify({ items }),
+  });
+}
+
 export async function postNeed(_shelterId, item, size, qty) {
   return apiFetch("/needs", {
     method: "POST",
     body: JSON.stringify({ item, size, qty }),
+  });
+}
+
+export async function postNeedsBatch(items) {
+  return apiFetch("/needs", {
+    method: "POST",
+    body: JSON.stringify({ items }),
   });
 }
 
@@ -425,4 +451,198 @@ export function onDataChanged(callback) {
       }
     }
   };
+}
+
+export function pluralizeItem(item, qty) {
+  const count = Number(qty);
+  if (count === 1) return item;
+  return `${item}s`;
+}
+
+function svgNode(tag, attrs = {}) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, val] of Object.entries(attrs)) {
+    node.setAttribute(key, String(val));
+  }
+  return node;
+}
+
+export function createSvgIcon(kind, size = 20) {
+  const svg = svgNode("svg", {
+    width: size,
+    height: size,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "1.8",
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true",
+  });
+  if (kind === "jacket") {
+    svg.appendChild(
+      svgNode("path", {
+        d: "M16 4l4 2.5-2 4.5-2-1v9a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-9l-2 1-2-4.5L8 4a4 4 0 0 0 8 0Z",
+      })
+    );
+  } else if (kind === "blanket") {
+    svg.appendChild(svgNode("rect", { x: "4", y: "5", width: "16", height: "14", rx: "3" }));
+    svg.appendChild(svgNode("path", { d: "M4 10h16M4 14h16" }));
+  } else if (kind === "clock") {
+    svg.appendChild(svgNode("circle", { cx: "12", cy: "12", r: "9" }));
+    svg.appendChild(svgNode("path", { d: "M12 7v5l3 2" }));
+  } else if (kind === "pin") {
+    svg.appendChild(
+      svgNode("path", {
+        d: "M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10Z",
+        fill: "currentColor",
+        stroke: "none",
+      })
+    );
+    svg.appendChild(svgNode("circle", { cx: "12", cy: "11", r: "2.3", fill: "#fffdf9", stroke: "none" }));
+  } else if (kind === "route") {
+    svg.appendChild(svgNode("circle", { cx: "6", cy: "18", r: "2.5" }));
+    svg.appendChild(svgNode("circle", { cx: "18", cy: "6", r: "2.5" }));
+    svg.appendChild(svgNode("path", { d: "M8.5 18H13a3 3 0 0 0 3-3V9a3 3 0 0 0-3-3h-2" }));
+  } else if (kind === "user") {
+    svg.appendChild(svgNode("circle", { cx: "12", cy: "8", r: "3.5" }));
+    svg.appendChild(svgNode("path", { d: "M5 20a7 7 0 0 1 14 0" }));
+  } else if (kind === "shield") {
+    svg.appendChild(svgNode("path", { d: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" }));
+  }
+  return svg;
+}
+
+export function createParcelStub(item, qtyText, labelText, sizeText) {
+  const stub = document.createElement("div");
+  stub.className = "parcel-stub";
+
+  const eyelet = document.createElement("span");
+  eyelet.className = "tag-eyelet";
+  eyelet.setAttribute("aria-hidden", "true");
+  stub.appendChild(eyelet);
+
+  const emblem = document.createElement("span");
+  emblem.className = "parcel-emblem";
+  emblem.setAttribute("aria-hidden", "true");
+  emblem.appendChild(createSvgIcon(item, 22));
+  stub.appendChild(emblem);
+
+  const qtyWrap = document.createElement("div");
+  qtyWrap.className = "stub-qty-wrap";
+  const qtyEl = document.createElement("div");
+  qtyEl.className = "stub-qty";
+  qtyEl.textContent = qtyText;
+  const itemEl = document.createElement("div");
+  itemEl.className = "stub-item";
+  itemEl.textContent = labelText;
+  qtyWrap.appendChild(qtyEl);
+  qtyWrap.appendChild(itemEl);
+  stub.appendChild(qtyWrap);
+
+  const sizeEl = document.createElement("span");
+  sizeEl.className = "stub-size";
+  sizeEl.textContent = sizeText;
+  stub.appendChild(sizeEl);
+
+  return stub;
+}
+
+export function createStampBadge(status) {
+  const span = document.createElement("span");
+  span.className = `stamp stamp-${status}`;
+  span.textContent = String(status || "").replaceAll("_", " ");
+  return span;
+}
+
+export function formatDateGroupLabel(isoString) {
+  if (typeof isoString !== "string" || !isoString.trim()) return "Earlier";
+  const parsed = new Date(isoString);
+  if (Number.isNaN(parsed.getTime())) return "Earlier";
+
+  const dayStart = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()).getTime();
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const diffDays = Math.round((todayStart - dayStart) / 86_400_000);
+  const formatted = parsed.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+
+  if (diffDays === 0) return `Today · ${formatted}`;
+  if (diffDays === 1) return `Yesterday · ${formatted}`;
+  return formatted;
+}
+
+export function appendDateGroupedCards(container, items, getDateStr, renderCard) {
+  let currentGroup = null;
+  for (const item of items) {
+    const label = formatDateGroupLabel(getDateStr(item));
+    if (label !== currentGroup) {
+      currentGroup = label;
+      const heading = document.createElement("h3");
+      heading.className = "date-group-heading";
+      heading.textContent = label;
+      container.appendChild(heading);
+    }
+    container.appendChild(renderCard(item));
+  }
+}
+
+export function createCallPill(phone) {
+  const link = document.createElement("a");
+  link.className = "call-pill";
+  const cleaned = String(phone || "").replace(/[^+\d]/g, "");
+  link.href = cleaned ? `tel:${cleaned}` : "#";
+  link.textContent = `Call ${phone}`;
+  return link;
+}
+
+export function createRouteStops(steps) {
+  const root = document.createElement("div");
+  root.className = "route-stops";
+  for (const step of steps) {
+    const row = document.createElement("div");
+    row.className = "stop-row";
+
+    const marker = document.createElement("span");
+    marker.className = "stop-marker";
+    if (step.marker === "pin") {
+      const pin = document.createElement("span");
+      pin.className = "pin-dest";
+      pin.appendChild(createSvgIcon("pin", 16));
+      marker.appendChild(pin);
+    } else {
+      const dot = document.createElement("span");
+      dot.className = "dot-origin";
+      marker.appendChild(dot);
+    }
+
+    const body = document.createElement("div");
+    const label = document.createElement("div");
+    label.className = "stop-label";
+    label.textContent = step.label;
+    body.appendChild(label);
+
+    const title = document.createElement("div");
+    title.className = step.cancelled ? "stop-name struck" : "stop-name";
+    title.textContent = step.title;
+    body.appendChild(title);
+
+    if (step.subtitle) {
+      const sub = document.createElement("div");
+      sub.className = "stop-meta";
+      sub.textContent = step.subtitle;
+      body.appendChild(sub);
+    }
+    if (step.phone) {
+      body.appendChild(createCallPill(step.phone));
+    }
+
+    row.appendChild(marker);
+    row.appendChild(body);
+    root.appendChild(row);
+  }
+  return root;
 }

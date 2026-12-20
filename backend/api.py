@@ -377,6 +377,240 @@ def _matches_location(query: str, *fields: str) -> bool:
     return any(query in (f or "").lower() for f in fields)
 
 
+def _point_directory(all_lots: list[dict], exclude_point_id: str) -> list[dict]:
+    """Return other collection points' coordinates and available lots without user secrets."""
+    table = get_table(os.environ["USERS_TABLE"])
+    rows = _scan_all(
+        table,
+        ProjectionExpression="#role, entityId, #nm, organisationLocation",
+        ExpressionAttributeNames={"#role": "role", "#nm": "name"},
+    )
+    users_by_point = {}
+    seen, ambiguous = set(), set()
+    for row in rows:
+        entity_id = row.get("entityId")
+        if row.get("role") != "point" or not isinstance(entity_id, str) or not entity_id:
+            continue
+        if entity_id in seen:
+            ambiguous.add(entity_id)
+            users_by_point.pop(entity_id, None)
+        else:
+            seen.add(entity_id)
+            users_by_point[entity_id] = {
+                "name": str(row.get("name") or entity_id),
+                "location": coordinates(row.get("organisationLocation")),
+            }
+
+    points: dict[str, dict] = {}
+    for pid, meta in users_by_point.items():
+        if pid == exclude_point_id:
+            continue
+        points[pid] = {
+            "id": pid,
+            "name": meta["name"],
+            "location": meta["location"],
+            "lots": [],
+        }
+
+    for lot in all_lots:
+        pid = lot.get("pointId")
+        if not isinstance(pid, str) or not pid or pid == exclude_point_id or pid in ambiguous:
+            continue
+        available = int(lot.get("available", 0))
+        if available <= 0:
+            continue
+        entry = points.setdefault(
+            pid,
+            {
+                "id": pid,
+                "name": str(lot.get("pointName") or pid),
+                "location": None,
+                "lots": [],
+            },
+        )
+        if not entry["name"] and lot.get("pointName"):
+            entry["name"] = str(lot["pointName"])
+        entry["lots"].append(
+            {
+                "id": lot["id"],
+                "item": lot.get("item", ""),
+                "size": lot.get("size", ""),
+                "available": available,
+            }
+        )
+
+    for entry in points.values():
+        entry["lots"].sort(key=lambda l: (l["item"], l["size"], l["id"]))
+    return sorted(points.values(), key=lambda p: (p["name"], p["id"]))
+
+
+def _plan_shelter_trips(
+    open_needs: list[dict],
+    lots: list[dict],
+    locations: dict,
+    filters: dict,
+    sort: str,
+) -> list[dict]:
+    """Plan per-shelter bundles minimizing trip count first, then straight-line distance."""
+    needs_by_shelter: dict[str, list[dict]] = {}
+    for need in open_needs:
+        still_needed = int(need.get("requested", 0)) - int(need.get("committed", 0))
+        if still_needed <= 0:
+            continue
+        sid = str(need.get("shelterId") or need["id"])
+        needs_by_shelter.setdefault(sid, []).append(need)
+
+    lots_by_point: dict[str, list[dict]] = {}
+    for lot in lots:
+        if int(lot.get("available", 0)) <= 0:
+            continue
+        pid = str(lot.get("pointId") or lot["id"])
+        lots_by_point.setdefault(pid, []).append(lot)
+
+    for p_lots in lots_by_point.values():
+        p_lots.sort(key=lambda l: (l.get("item", ""), l.get("size", ""), l["id"]))
+
+    bundles: list[dict] = []
+    for shelter_id in sorted(needs_by_shelter):
+        shelter_needs = sorted(
+            needs_by_shelter[shelter_id],
+            key=lambda n: (n.get("item", ""), n.get("size", ""), n["id"]),
+        )
+        demand = {
+            n["id"]: int(n.get("requested", 0)) - int(n.get("committed", 0))
+            for n in shelter_needs
+        }
+        point_stock = {
+            pid: {l["id"]: int(l.get("available", 0)) for l in p_lots}
+            for pid, p_lots in lots_by_point.items()
+        }
+        shelter_trips: list[dict] = []
+
+        while any(qty > 0 for qty in demand.values()):
+            best = None
+            for pid, p_lots in lots_by_point.items():
+                sim_demand = dict(demand)
+                sim_stock = dict(point_stock[pid])
+                matched: list[dict] = []
+                for need in shelter_needs:
+                    need_id = need["id"]
+                    need_left = sim_demand[need_id]
+                    if need_left <= 0:
+                        continue
+                    for lot in p_lots:
+                        if (
+                            lot.get("item") != need.get("item")
+                            or lot.get("size") != need.get("size")
+                        ):
+                            continue
+                        lot_left = sim_stock[lot["id"]]
+                        if lot_left <= 0:
+                            continue
+                        take = min(need_left, lot_left)
+                        sim_stock[lot["id"]] -= take
+                        sim_demand[need_id] -= take
+                        need_left -= take
+                        matched.append(
+                            {
+                                "lotId": lot["id"],
+                                "needId": need_id,
+                                "item": need["item"],
+                                "size": need["size"],
+                                "qty": take,
+                                "lotAvailable": int(lot.get("available", 0)),
+                                "stillNeeded": int(need.get("requested", 0))
+                                - int(need.get("committed", 0)),
+                            }
+                        )
+                        if need_left <= 0:
+                            break
+                if not matched:
+                    continue
+                total_units = sum(m["qty"] for m in matched)
+                covers_all = sum(sim_demand.values()) == 0
+                dist = advisory_km(locations.get(pid), locations.get(shelter_id))
+                rank = (
+                    0 if covers_all else 1,
+                    -total_units,
+                    -len(matched),
+                    1 if dist is None else 0,
+                    dist if dist is not None else 0.0,
+                    pid,
+                )
+                if best is None or rank < best[0]:
+                    best = (rank, pid, matched, dist, sim_demand, sim_stock)
+
+            if best is None:
+                break
+            _, best_pid, matched, dist, demand, next_stock = best
+            point_stock[best_pid] = next_stock
+            sample_need = shelter_needs[0]
+            sample_lot = lots_by_point[best_pid][0]
+            shelter_trips.append(
+                {
+                    "pointId": best_pid,
+                    "pointName": sample_lot.get("pointName", ""),
+                    "shelterId": shelter_id,
+                    "shelterName": sample_need.get("shelterName", ""),
+                    "shelterArea": sample_need.get("area", ""),
+                    "straightLineKm": dist,
+                    "totalQty": sum(m["qty"] for m in matched),
+                    "items": matched,
+                }
+            )
+
+        total_trips = len(shelter_trips)
+        for idx, trip in enumerate(shelter_trips, start=1):
+            trip["tripNumber"] = idx
+            trip["totalTripsForShelter"] = total_trips
+            trip["bundleId"] = f"trip:{trip['pointId']}:{trip['shelterId']}:{idx}"
+            bundles.append(trip)
+
+    filtered: list[dict] = []
+    for bundle in bundles:
+        if filters["item"] and not any(it["item"] == filters["item"] for it in bundle["items"]):
+            continue
+        if filters["size"] and not any(it["size"] == filters["size"] for it in bundle["items"]):
+            continue
+        if filters["minQty"] is not None and bundle["totalQty"] < filters["minQty"]:
+            continue
+        if filters["maxQty"] is not None and bundle["totalQty"] > filters["maxQty"]:
+            continue
+        if not _matches_location(
+            filters["location"],
+            bundle["shelterArea"],
+            bundle["shelterName"],
+            bundle["pointName"],
+        ):
+            continue
+        filtered.append(bundle)
+
+    if sort == "distance":
+        filtered.sort(
+            key=lambda b: (
+                1 if b["straightLineKm"] is None else 0,
+                b["straightLineKm"] if b["straightLineKm"] is not None else 0.0,
+                b["totalTripsForShelter"],
+                b["tripNumber"],
+                b["shelterId"],
+                b["pointId"],
+            )
+        )
+    else:
+        filtered.sort(
+            key=lambda b: (
+                b["totalTripsForShelter"],
+                b["tripNumber"],
+                1 if b["straightLineKm"] is None else 0,
+                b["straightLineKm"] if b["straightLineKm"] is not None else 0.0,
+                -b["totalQty"],
+                b["shelterId"],
+                b["pointId"],
+            )
+        )
+    return filtered
+
+
 def handle_get_available(event: dict) -> dict:
     user = _get_user(event)
     if not user or user.get("role") != "volunteer":
@@ -386,9 +620,13 @@ def handle_get_available(event: dict) -> dict:
     if filter_err:
         return filter_err
 
-    sort = (event.get("queryStringParameters") or {}).get("sort", "")
+    params = event.get("queryStringParameters") or {}
+    sort = params.get("sort", "")
     if sort not in ("", "distance"):
         return response(400, {"error": "Invalid sort parameter."})
+    view = (params.get("view") or "").strip().lower()
+    if view not in ("", "trips"):
+        return response(400, {"error": "Invalid view parameter."})
 
     _, _, expiry_error = _expire_claims()
     if expiry_error:
@@ -407,6 +645,12 @@ def handle_get_available(event: dict) -> dict:
     lots = _scan_all(lots_table, ConsistentRead=True)
 
     locations = _organisation_locations()
+
+    if view == "trips":
+        return response(
+            200,
+            _plan_shelter_trips(open_needs, lots, locations, filters, sort),
+        )
 
     cards = []
     for need in open_needs:
@@ -513,11 +757,13 @@ def handle_get_my_claims(event: dict) -> dict:
                 "id": c["id"],
                 "lotId": c["lotId"],
                 "needId": c["needId"],
+                "tripId": c.get("tripId"),
                 "destinationId": need.get("shelterId"),
                 "volunteerId": c["volunteerId"],
                 "claimVersion": int(c.get("version", 0)),
                 "qty": qty,
                 "status": status,
+                "createdAt": c.get("createdAt", ""),
                 "expiresAt": _claim_expires_at(c),
                 "item": item,
                 "size": size,
@@ -662,17 +908,21 @@ def handle_get_point(event: dict) -> dict:
     needs_table = get_table(os.environ["NEEDS_TABLE"])
 
     all_lots = _scan_all(lots_table, ConsistentRead=True)
-    point_lots = [
-        {
-            "id": l["id"],
-            "pointId": l["pointId"],
-            "item": l["item"],
-            "size": l["size"],
-            "available": int(l.get("available", 0)),
-        }
-        for l in all_lots
-        if l.get("pointId") == point_id
-    ]
+    point_lots = sorted(
+        (
+            {
+                "id": l["id"],
+                "pointId": l["pointId"],
+                "item": l["item"],
+                "size": l["size"],
+                "available": int(l.get("available", 0)),
+                "createdAt": l.get("createdAt", ""),
+            }
+            for l in all_lots
+            if l.get("pointId") == point_id
+        ),
+        key=lambda l: (l["item"], l["size"], l["id"]),
+    )
     lots_by_id = {l["id"]: l for l in all_lots if l.get("pointId") == point_id}
     needs_by_id = {n["id"]: n for n in _scan_all(needs_table, ConsistentRead=True)}
 
@@ -689,6 +939,7 @@ def handle_get_point(event: dict) -> dict:
                 "lotId": c["lotId"],
                 "qty": int(c.get("qty", 0)),
                 "status": c.get("status", ""),
+                "createdAt": c.get("createdAt", ""),
                 "expiresAt": _claim_expires_at(c),
                 "item": lot.get("item", ""),
                 "size": lot.get("size", ""),
@@ -704,8 +955,34 @@ def handle_get_point(event: dict) -> dict:
             "point": {"id": point_id, "name": user.get("name", point_id), "location": _organisation_locations().get(point_id)},
             "lots": point_lots,
             "claims": formatted_claims,
+            "otherPoints": _point_directory(all_lots, point_id),
         },
     )
+
+
+def _valid_delivery_estimate(claim, lot, shelter_id, locations):
+    estimate = claim.get("deliveryEstimate")
+    if not (isinstance(estimate, dict) and claim.get("status") == "PICKED_UP"
+            and estimate.get("needId") == claim.get("needId")
+            and estimate.get("destinationId") == shelter_id
+            and estimate.get("pointId") == lot.get("pointId")
+            and int(claim.get("version", 0)) == int(estimate.get("pickupClaimVersion", -2)) + 1
+            and coordinates(estimate.get("originLocation")) == locations.get(lot.get("pointId"))
+            and coordinates(estimate.get("destinationLocation")) == locations.get(shelter_id)
+            and locations.get(shelter_id) is not None and locations.get(lot.get("pointId")) is not None):
+        return None
+    return estimate
+
+
+def _eta_retry_eligible(claim, lot, shelter_id):
+    return (claim.get("status") == "PICKED_UP"
+            and _integer_epoch(claim.get("pickedUpAt")) is not None
+            and claim.get("pickupNeedId") == claim.get("needId")
+            and bool(claim.get("pickupNeedId"))
+            and claim.get("pickupPointId") == lot.get("pointId")
+            and bool(claim.get("pickupPointId"))
+            and claim.get("pickupShelterId") == shelter_id
+            and bool(shelter_id))
 
 
 def handle_get_shelter(event: dict) -> dict:
@@ -734,14 +1011,17 @@ def handle_get_shelter(event: dict) -> dict:
             {
                 "id": n["id"],
                 "shelterId": n["shelterId"],
+                "requestGroupId": n.get("requestGroupId"),
                 "item": n["item"],
                 "size": n["size"],
                 "requested": requested,
                 "committed": committed,
                 "stillNeeded": max(0, requested - committed),
                 "status": n.get("status", "OPEN"),
+                "createdAt": n.get("createdAt", ""),
             }
         )
+    shelter_needs.sort(key=lambda n: (n.get("createdAt", ""), n["id"]), reverse=True)
 
     lots_by_id = {l["id"]: l for l in _scan_all(lots_table, ConsistentRead=True)}
     deliveries = [
@@ -752,26 +1032,38 @@ def handle_get_shelter(event: dict) -> dict:
     ]
     deliveries.sort(key=lambda c: c.get("createdAt", ""), reverse=True)
 
+    locations = _organisation_locations()
     formatted_deliveries = []
     for c in deliveries:
         lot = lots_by_id.get(c.get("lotId"), {})
+        estimate = _valid_delivery_estimate(c, lot, shelter_id, locations)
+        public_estimate = ({k: estimate.get(k) for k in (
+            "source", "destinationId", "distanceMeters", "durationSeconds", "estimatedArrivalAt", "calculatedAt"
+        )} if estimate else None)
         formatted_deliveries.append(
             {
                 "id": c["id"],
+                "tripId": c.get("tripId"),
                 "qty": int(c.get("qty", 0)),
                 "status": c.get("status", ""),
+                "createdAt": c.get("createdAt", ""),
                 "expiresAt": _claim_expires_at(c),
                 "item": lot.get("item", ""),
                 "size": lot.get("size", ""),
                 "volunteerName": c.get("volunteerName", ""),
                 "volunteerPhone": c.get("volunteerPhone", ""),
+                "collectionPointName": lot.get("pointName", ""),
+                "pickedUpAt": c.get("pickedUpAt"),
+                "deliveredAt": c.get("deliveredAt"),
+                "deliveryEstimate": public_estimate,
+                "etaRetryEligible": estimate is None and _eta_retry_eligible(c, lot, shelter_id),
             }
         )
 
     return response(
         200,
         {
-            "shelter": {"id": shelter_id, "name": user.get("name", shelter_id), "location": _organisation_locations().get(shelter_id)},
+            "shelter": {"id": shelter_id, "name": user.get("name", shelter_id), "location": locations.get(shelter_id)},
             "needs": shelter_needs,
             "deliveries": formatted_deliveries,
         },
@@ -893,6 +1185,301 @@ def _existing_idempotent_claim(
     return _claim_response(claim, True), None
 
 
+def _bundle_request_fingerprint(volunteer_id: str, items: list[dict]) -> str:
+    canonical = sorted(
+        (
+            {"lotId": entry["lotId"], "needId": entry["needId"], "qty": entry["qty"]}
+            for entry in items
+        ),
+        key=lambda e: (e["lotId"], e["needId"]),
+    )
+    payload = json.dumps(
+        {"items": canonical, "volunteerId": volunteer_id},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _existing_idempotent_bundle(
+    claim_ids: list[str], volunteer_id: str, fingerprint: str
+) -> tuple[dict | None, dict | None]:
+    claims_table = get_table(os.environ["CLAIMS_TABLE"])
+    found: list[dict] = []
+    for cid in claim_ids:
+        item = claims_table.get_item(Key={"id": cid}, ConsistentRead=True).get("Item")
+        if item:
+            found.append(item)
+    if not found:
+        return None, None
+    if len(found) != len(claim_ids) or any(
+        str(c.get("volunteerId", "")) != volunteer_id
+        or c.get("requestFingerprint") != fingerprint
+        for c in found
+    ):
+        return None, response(
+            409,
+            {"error": "Idempotency-Key was already used for a different claim request."},
+        )
+    return (
+        response(
+            200,
+            {
+                "tripId": found[0].get("tripId", claim_ids[0]),
+                "claims": [
+                    {
+                        "id": c["id"],
+                        "lotId": c["lotId"],
+                        "needId": c["needId"],
+                        "volunteerId": c["volunteerId"],
+                        "qty": int(c["qty"]),
+                        "status": c.get("status", ""),
+                        "createdAt": c.get("createdAt", ""),
+                        "expiresAt": _claim_expires_at(c),
+                    }
+                    for c in found
+                ],
+                "idempotentReplay": True,
+            },
+        ),
+        None,
+    )
+
+
+def _handle_post_bundle_claim(event: dict, user: dict, raw_items) -> dict:
+    if not isinstance(raw_items, list) or not raw_items:
+        return response(400, {"error": "items must be a non-empty list."})
+
+    merged: dict[tuple[str, str], int] = {}
+    for entry in raw_items:
+        if not isinstance(entry, dict):
+            return response(400, {"error": "Each bundle item must be an object."})
+        lot_id = entry.get("lotId")
+        need_id = entry.get("needId")
+        qty = entry.get("qty")
+        if not isinstance(lot_id, str) or not lot_id.strip():
+            return response(400, {"error": "lotId is required for every bundle item."})
+        if not isinstance(need_id, str) or not need_id.strip():
+            return response(400, {"error": "needId is required for every bundle item."})
+        if not isinstance(qty, int) or isinstance(qty, bool) or qty <= 0:
+            return response(400, {"error": "qty must be a positive whole number."})
+        key = (lot_id.strip(), need_id.strip())
+        merged[key] = merged.get(key, 0) + qty
+
+    items = [
+        {"lotId": lid, "needId": nid, "qty": q}
+        for (lid, nid), q in sorted(merged.items())
+    ]
+
+    volunteer_id = str(user["entityId"])
+    idempotency_key, key_error = _claim_idempotency_key(event)
+    if key_error:
+        return key_error
+
+    fingerprint = _bundle_request_fingerprint(volunteer_id, items)
+    if idempotency_key is not None:
+        base_id = _idempotent_claim_id(volunteer_id, idempotency_key)
+        trip_id = f"trip-{base_id[6:22]}"
+        claim_ids = [f"{base_id}-{idx}" for idx in range(len(items))]
+        existing, lookup_error = _existing_idempotent_bundle(
+            claim_ids, volunteer_id, fingerprint
+        )
+        if lookup_error:
+            return lookup_error
+        if existing:
+            return existing
+    else:
+        trip_id = f"trip-{uuid.uuid4().hex[:12]}"
+        claim_ids = [f"claim-{uuid.uuid4().hex[:12]}" for _ in items]
+
+    ttl_seconds = _claim_ttl_seconds()
+    _, _, expiry_error = _expire_claims()
+    if expiry_error:
+        return expiry_error
+
+    lots_table = get_table(os.environ["LOTS_TABLE"])
+    needs_table = get_table(os.environ["NEEDS_TABLE"])
+    attempts = CLAIM_TRANSACTION_RETRY_ATTEMPTS if idempotency_key is not None else 1
+
+    for attempt in range(attempts):
+        if idempotency_key is not None:
+            existing, lookup_error = _existing_idempotent_bundle(
+                claim_ids, volunteer_id, fingerprint
+            )
+            if lookup_error:
+                return lookup_error
+            if existing:
+                return existing
+
+        lots_by_id = {}
+        needs_by_id = {}
+        for entry in items:
+            lid, nid = entry["lotId"], entry["needId"]
+            if lid not in lots_by_id:
+                lots_by_id[lid] = lots_table.get_item(
+                    Key={"id": lid}, ConsistentRead=True
+                ).get("Item")
+            if nid not in needs_by_id:
+                needs_by_id[nid] = needs_table.get_item(
+                    Key={"id": nid}, ConsistentRead=True
+                ).get("Item")
+
+        if any(v is None for v in lots_by_id.values()) or any(
+            v is None for v in needs_by_id.values()
+        ):
+            return response(404, {"error": "Lot or need not found."})
+
+        qty_by_lot: dict[str, int] = {}
+        qty_by_need: dict[str, int] = {}
+        for entry in items:
+            lot = lots_by_id[entry["lotId"]]
+            need = needs_by_id[entry["needId"]]
+            if lot.get("item") != need.get("item") or lot.get("size") != need.get("size"):
+                return response(400, {"error": "Item or size does not match."})
+            qty_by_lot[entry["lotId"]] = qty_by_lot.get(entry["lotId"], 0) + entry["qty"]
+            qty_by_need[entry["needId"]] = qty_by_need.get(entry["needId"], 0) + entry["qty"]
+
+        for lid, needed_qty in qty_by_lot.items():
+            if needed_qty > int(lots_by_id[lid].get("available", 0)):
+                return response(
+                    409,
+                    {"error": "Just taken or changed by someone else. Refresh and try again."},
+                )
+        for nid, needed_qty in qty_by_need.items():
+            need = needs_by_id[nid]
+            still = int(need.get("requested", 0)) - int(need.get("committed", 0))
+            if need.get("status") != "OPEN" or needed_qty > still:
+                return response(
+                    409,
+                    {"error": "Just taken or changed by someone else. Refresh and try again."},
+                )
+
+        if len(qty_by_lot) + len(qty_by_need) + len(items) > 100:
+            return response(409, {"error": "Too many items in one transaction."})
+
+        created_epoch = int(time.time())
+        expires_at = created_epoch + ttl_seconds
+        created_at = datetime.fromtimestamp(created_epoch, timezone.utc).isoformat()
+        tx_items: list[dict] = []
+
+        for lid in sorted(qty_by_lot):
+            lot = lots_by_id[lid]
+            tx_items.append(
+                {
+                    "Update": {
+                        "TableName": os.environ["LOTS_TABLE"],
+                        "Key": {"id": {"S": lid}},
+                        "UpdateExpression": "SET available = available - :q, version = version + :one",
+                        "ConditionExpression": "version = :old_v AND available >= :q",
+                        "ExpressionAttributeValues": {
+                            ":q": {"N": str(qty_by_lot[lid])},
+                            ":one": {"N": "1"},
+                            ":old_v": {"N": str(int(lot.get("version", 1)))},
+                        },
+                    }
+                }
+            )
+
+        for nid in sorted(qty_by_need):
+            need = needs_by_id[nid]
+            tx_items.append(
+                {
+                    "Update": {
+                        "TableName": os.environ["NEEDS_TABLE"],
+                        "Key": {"id": {"S": nid}},
+                        "UpdateExpression": "SET committed = committed + :q, version = version + :one",
+                        "ConditionExpression": "version = :old_v AND #st = :open",
+                        "ExpressionAttributeNames": {"#st": "status"},
+                        "ExpressionAttributeValues": {
+                            ":q": {"N": str(qty_by_need[nid])},
+                            ":one": {"N": "1"},
+                            ":old_v": {"N": str(int(need.get("version", 1)))},
+                            ":open": {"S": "OPEN"},
+                        },
+                    }
+                }
+            )
+
+        claim_records: list[dict] = []
+        for cid, entry in zip(claim_ids, items):
+            claim_item = {
+                "id": {"S": cid},
+                "tripId": {"S": trip_id},
+                "lotId": {"S": entry["lotId"]},
+                "needId": {"S": entry["needId"]},
+                "volunteerId": {"S": volunteer_id},
+                "volunteerName": {"S": str(user["name"])},
+                "volunteerPhone": {"S": str(user["phone"])},
+                "qty": {"N": str(entry["qty"])},
+                "status": {"S": "CLAIMED"},
+                "createdAt": {"S": created_at},
+                "expiresAt": {"N": str(expires_at)},
+                "version": {"N": "1"},
+            }
+            if idempotency_key is not None:
+                claim_item["requestFingerprint"] = {"S": fingerprint}
+            tx_items.append(
+                {
+                    "Put": {
+                        "TableName": os.environ["CLAIMS_TABLE"],
+                        "Item": claim_item,
+                        "ConditionExpression": "attribute_not_exists(id)",
+                    }
+                }
+            )
+            claim_records.append(
+                {
+                    "id": cid,
+                    "tripId": trip_id,
+                    "lotId": entry["lotId"],
+                    "needId": entry["needId"],
+                    "volunteerId": volunteer_id,
+                    "qty": entry["qty"],
+                    "status": "CLAIMED",
+                    "createdAt": created_at,
+                    "expiresAt": expires_at,
+                }
+            )
+
+        try:
+            transact_write(tx_items)
+        except TransactionConflictError:
+            if idempotency_key is not None:
+                existing, lookup_error = _existing_idempotent_bundle(
+                    claim_ids, volunteer_id, fingerprint
+                )
+                if lookup_error:
+                    return lookup_error
+                if existing:
+                    return existing
+                if attempt + 1 < attempts:
+                    continue
+            return response(
+                409,
+                {
+                    "error": "Just taken or changed by someone else. Retry the same request.",
+                    "retryable": idempotency_key is not None,
+                },
+            )
+
+        return response(
+            200,
+            {
+                "tripId": trip_id,
+                "claims": claim_records,
+                "idempotentReplay": False,
+            },
+        )
+
+    return response(
+        409,
+        {
+            "error": "Claim transaction conflicted repeatedly. Retry the same request.",
+            "retryable": True,
+        },
+    )
+
+
 def handle_post_claim(event: dict) -> dict:
     user = _get_user(event)
     if not user or user.get("role") != "volunteer":
@@ -902,6 +1489,9 @@ def handle_post_claim(event: dict) -> dict:
         body = _parse_body(event)
     except Exception:
         return response(400, {"error": "Invalid JSON body."})
+
+    if isinstance(body, dict) and "items" in body:
+        return _handle_post_bundle_claim(event, user, body.get("items"))
 
     lot_id = body.get("lotId")
     need_id = body.get("needId")
@@ -1442,15 +2032,15 @@ def _backfill_legacy_claim_expiry(claim_id: str) -> tuple[dict | None, dict | No
     )
 
 
-def _claim_pickup_tx(claim: dict, now: int) -> dict:
+def _claim_pickup_tx(claim: dict, now: int, point_id: str | None = None, shelter_id: str | None = None) -> dict:
     expires_at = _integer_epoch(claim.get("expiresAt"))
     if expires_at is None:
         raise ValueError("Claim expiration must be materialized before pickup.")
-    return {
+    tx = {
         "Update": {
             "TableName": os.environ["CLAIMS_TABLE"],
             "Key": {"id": {"S": claim["id"]}},
-            "UpdateExpression": "SET #st = :picked_up, version = version + :one",
+            "UpdateExpression": "SET #st = :picked_up, pickedUpAt = :now, version = version + :one",
             "ConditionExpression": (
                 "version = :old_v AND #st = :claimed "
                 "AND #expires = :expiry AND #expires > :now"
@@ -1469,6 +2059,139 @@ def _claim_pickup_tx(claim: dict, now: int) -> dict:
             },
         }
     }
+    if point_id and shelter_id:
+        update = tx["Update"]
+        update["UpdateExpression"] += ", pickupNeedId = :pickup_need, pickupPointId = :pickup_point, pickupShelterId = :pickup_shelter"
+        update["ExpressionAttributeValues"].update({
+            ":pickup_need": {"S": claim["needId"]}, ":pickup_point": {"S": point_id},
+            ":pickup_shelter": {"S": shelter_id}
+        })
+    return tx
+
+
+def _calculate_delivery_estimate(claim: dict, lot: dict, picked_up_at: int) -> bool:
+    """Calculate once outside pickup and conditionally attach the result to the claim."""
+    from boto3.dynamodb.types import TypeSerializer
+
+    need = get_table(os.environ["NEEDS_TABLE"]).get_item(
+        Key={"id": claim["needId"]}, ConsistentRead=True
+    ).get("Item")
+    if not need:
+        return False
+    origin_id, destination_id = lot.get("pointId"), need.get("shelterId")
+    if claim.get("pickupShelterId") and claim["pickupShelterId"] != destination_id:
+        return False
+    users = _scan_all(get_table(os.environ["USERS_TABLE"]), ConsistentRead=True)
+    relevant = [u for u in users if u.get("entityId") in (origin_id, destination_id)
+                and u.get("role") in ("point", "shelter")]
+    origins = [u for u in relevant if u.get("entityId") == origin_id]
+    destinations = [u for u in relevant if u.get("entityId") == destination_id]
+    if len(origins) != 1 or len(destinations) != 1:
+        return False
+    origin, destination = origins[0], destinations[0]
+    if not origin.get("email") or not destination.get("email"):
+        return False
+    start, end = coordinates(origin.get("organisationLocation")), coordinates(destination.get("organisationLocation"))
+    if not start or not end:
+        return False
+    route = calculate_road_route(start, end)
+    serialize = TypeSerializer().serialize
+    estimate = {
+        "source": "pickup-based-estimate", "destinationId": destination_id,
+        "needId": claim["needId"], "pointId": origin_id,
+        "originLocation": origin["organisationLocation"],
+        "destinationLocation": destination["organisationLocation"],
+        "distanceMeters": route["distanceMeters"], "durationSeconds": route["durationSeconds"],
+        "estimatedArrivalAt": picked_up_at + route["durationSeconds"],
+        "calculatedAt": int(time.time()), "pickupClaimVersion": int(claim["version"]) + 1,
+    }
+    checks = []
+    for row in (origin, destination):
+        checks.append({"ConditionCheck": {
+            "TableName": os.environ["USERS_TABLE"], "Key": {"email": {"S": row["email"]}},
+            "ConditionExpression": "entityId = :entity AND #role = :role AND organisationLocation = :location",
+            "ExpressionAttributeNames": {"#role": "role"},
+            "ExpressionAttributeValues": {":entity": serialize(row["entityId"]),
+                                          ":role": serialize(row["role"]),
+                                          ":location": serialize(row["organisationLocation"])},
+        }})
+    checks.extend([
+        {"ConditionCheck": {"TableName": os.environ["NEEDS_TABLE"], "Key": {"id": {"S": need["id"]}},
+                            "ConditionExpression": "shelterId = :destination",
+                            "ExpressionAttributeValues": {":destination": {"S": destination_id}}}},
+        {"ConditionCheck": {"TableName": os.environ["LOTS_TABLE"], "Key": {"id": {"S": lot["id"]}},
+                            "ConditionExpression": "pointId = :point",
+                            "ExpressionAttributeValues": {":point": {"S": origin_id}}}},
+        {"Update": {"TableName": os.environ["CLAIMS_TABLE"], "Key": {"id": {"S": claim["id"]}},
+                    "UpdateExpression": "SET deliveryEstimate = :estimate, version = version + :one",
+                    "ConditionExpression": "version = :version AND #st = :picked AND needId = :need AND lotId = :lot AND pickedUpAt = :pickup",
+                    "ExpressionAttributeNames": {"#st": "status"},
+                    "ExpressionAttributeValues": {":estimate": serialize(estimate), ":one": {"N": "1"},
+                        ":version": {"N": str(int(claim["version"]) + 1)}, ":picked": {"S": "PICKED_UP"},
+                        ":need": {"S": claim["needId"]}, ":lot": {"S": claim["lotId"]},
+                        ":pickup": {"N": str(picked_up_at)}}}},
+    ])
+    transact_write(checks)
+    return True
+
+
+def handle_retry_delivery_eta(event: dict) -> dict:
+    """Let the receiving shelter request a bounded, claim-scoped recovery."""
+    user = _get_user(event)
+    if not user or user.get("role") != "shelter":
+        return response(403, {"error": "Shelter role required."})
+    claim_id = (event.get("pathParameters") or {}).get("id")
+    if not claim_id:
+        return response(400, {"error": "Claim ID is required."})
+    claim = get_table(os.environ["CLAIMS_TABLE"]).get_item(
+        Key={"id": claim_id}, ConsistentRead=True
+    ).get("Item")
+    if not claim:
+        return response(404, {"error": "Claim not found."})
+    need = get_table(os.environ["NEEDS_TABLE"]).get_item(
+        Key={"id": claim["needId"]}, ConsistentRead=True
+    ).get("Item")
+    lot = get_table(os.environ["LOTS_TABLE"]).get_item(
+        Key={"id": claim["lotId"]}, ConsistentRead=True
+    ).get("Item")
+    if not need or need.get("shelterId") != user["entityId"]:
+        return response(403, {"error": "Not your shelter delivery."})
+    if not lot or not _eta_retry_eligible(claim, lot, user["entityId"]):
+        return response(409, {"error": "An estimate cannot be calculated for this delivery."})
+    if _valid_delivery_estimate(claim, lot, user["entityId"], _organisation_locations()):
+        return response(200, {"id": claim_id, "status": "available"})
+    now = int(time.time())
+    last_attempt = _integer_epoch(claim.get("etaRetryAt"))
+    if last_attempt is not None and now - last_attempt < 60:
+        return response(429, {"error": "Please wait before retrying the estimate."})
+    items = [
+        {"ConditionCheck": {"TableName": os.environ["NEEDS_TABLE"], "Key": {"id": {"S": need["id"]}},
+                            "ConditionExpression": "shelterId = :shelter",
+                            "ExpressionAttributeValues": {":shelter": {"S": user["entityId"]}}}},
+        {"ConditionCheck": {"TableName": os.environ["LOTS_TABLE"], "Key": {"id": {"S": lot["id"]}},
+                            "ConditionExpression": "pointId = :point",
+                            "ExpressionAttributeValues": {":point": {"S": lot["pointId"]}}}},
+        {"Update": {"TableName": os.environ["CLAIMS_TABLE"], "Key": {"id": {"S": claim_id}},
+                    "UpdateExpression": "SET etaRetryAt = :now, version = version + :one REMOVE deliveryEstimate",
+                    "ConditionExpression": "version = :version AND #st = :picked AND needId = :need AND lotId = :lot AND pickedUpAt = :pickup AND pickupNeedId = :need AND pickupPointId = :point AND pickupShelterId = :shelter AND (attribute_not_exists(etaRetryAt) OR etaRetryAt <= :cutoff)",
+                    "ExpressionAttributeNames": {"#st": "status"},
+                    "ExpressionAttributeValues": {":now": {"N": str(now)}, ":cutoff": {"N": str(now - 60)},
+                        ":one": {"N": "1"}, ":version": {"N": str(int(claim["version"]))},
+                        ":picked": {"S": "PICKED_UP"}, ":need": {"S": claim["needId"]},
+                        ":lot": {"S": claim["lotId"]}, ":pickup": {"N": str(int(claim["pickedUpAt"]))},
+                        ":point": {"S": lot["pointId"]}, ":shelter": {"S": user["entityId"]}}}},
+    ]
+    try:
+        transact_write(items)
+    except TransactionConflictError:
+        return response(409, {"error": "Delivery changed or an estimate is already being calculated. Refresh and try again."})
+    try:
+        if _calculate_delivery_estimate(claim, lot, int(claim["pickedUpAt"])):
+            return response(200, {"id": claim_id, "status": "available"})
+    except Exception:  # A committed retry reservation must return a sanitized error.
+        import logging
+        logging.getLogger(__name__).exception("Delivery ETA retry failed for claim %s", claim_id)
+    return response(503, {"error": "Estimate unavailable. Check organisation locations and retry after one minute."})
 
 
 def handle_cancel_claim(event: dict) -> dict:
@@ -1587,9 +2310,25 @@ def handle_mark_picked_up(event: dict) -> dict:
                 409, {"error": "This reservation has expired. The stock was released."}
             )
 
-    err = _run_tx([_claim_pickup_tx(claim, now)])
+    pickup_shelter = None
+    try:
+        pickup_need = get_table(os.environ["NEEDS_TABLE"]).get_item(
+            Key={"id": claim["needId"]}, ConsistentRead=True
+        ).get("Item")
+        pickup_shelter = pickup_need.get("shelterId") if pickup_need else None
+    except Exception:  # Missing provenance must not block pickup.
+        import logging
+        logging.getLogger(__name__).exception("Unable to resolve pickup destination for claim %s", claim_id)
+    err = _run_tx([_claim_pickup_tx(claim, now, lot.get("pointId"), pickup_shelter)])
     if err:
         return err
+    try:
+        if pickup_shelter:
+            _calculate_delivery_estimate({**claim, "pickupShelterId": pickup_shelter}, lot, now)
+    except Exception:
+        # The pickup is already committed; an estimate must never undo it.
+        import logging
+        logging.getLogger(__name__).exception("Delivery estimate unavailable for claim %s", claim_id)
     return response(200, {"id": claim_id, "status": "PICKED_UP"})
 
 
@@ -1618,10 +2357,32 @@ def handle_mark_delivered(event: dict) -> dict:
     if claim.get("status") != "PICKED_UP":
         return response(409, {"error": "Only PICKED_UP deliveries can be marked received."})
 
-    err = _run_tx([_claim_status_tx(claim_id, int(claim["version"]), "PICKED_UP", "DELIVERED")])
+    delivery_tx = _claim_status_tx(claim_id, int(claim["version"]), "PICKED_UP", "DELIVERED")
+    delivery_tx["Update"]["UpdateExpression"] += ", deliveredAt = :delivered_at"
+    delivery_tx["Update"]["ExpressionAttributeValues"][":delivered_at"] = {"N": str(int(time.time()))}
+    err = _run_tx([delivery_tx])
     if err:
         return err
     return response(200, {"id": claim_id, "status": "DELIVERED"})
+
+
+def _parse_cart_items(raw_items) -> tuple[dict[tuple[str, str], int] | None, dict | None]:
+    if not isinstance(raw_items, list) or not raw_items:
+        return None, response(400, {"error": "items must be a non-empty list."})
+    grouped: dict[tuple[str, str], int] = {}
+    for entry in raw_items:
+        if not isinstance(entry, dict):
+            return None, response(400, {"error": "Each item must be an object."})
+        item = entry.get("item")
+        size = entry.get("size")
+        qty = entry.get("qty")
+        item_err = _validate_item_size(item, size)
+        if item_err:
+            return None, item_err
+        if not isinstance(qty, int) or isinstance(qty, bool) or qty <= 0:
+            return None, response(400, {"error": "qty must be a positive whole number."})
+        grouped[(item, size)] = grouped.get((item, size), 0) + qty
+    return grouped, None
 
 
 def handle_post_stock(event: dict) -> dict:
@@ -1634,55 +2395,78 @@ def handle_post_stock(event: dict) -> dict:
     except Exception:
         return response(400, {"error": "Invalid JSON body."})
 
-    item = body.get("item")
-    size = body.get("size")
-    qty = body.get("qty")
-    item_err = _validate_item_size(item, size)
-    if item_err:
-        return item_err
-    if not isinstance(qty, int) or isinstance(qty, bool) or qty <= 0:
-        return response(400, {"error": "qty must be a positive whole number."})
+    is_batch = isinstance(body, dict) and "items" in body
+    if is_batch:
+        grouped, parse_err = _parse_cart_items(body.get("items"))
+        if parse_err:
+            return parse_err
+    else:
+        item = body.get("item")
+        size = body.get("size")
+        qty = body.get("qty")
+        item_err = _validate_item_size(item, size)
+        if item_err:
+            return item_err
+        if not isinstance(qty, int) or isinstance(qty, bool) or qty <= 0:
+            return response(400, {"error": "qty must be a positive whole number."})
+        grouped = {(item, size): qty}
 
     point_id = user["entityId"]
     lots_table = get_table(os.environ["LOTS_TABLE"])
     all_lots = _scan_all(lots_table, ConsistentRead=True)
     point_lots = [l for l in all_lots if l.get("pointId") == point_id]
-    existing = next(
-        (l for l in point_lots if l.get("item") == item and l.get("size") == size),
-        None,
-    )
-
-    if existing:
-        err = _run_tx([_lot_add_tx(existing["id"], int(existing["version"]), qty)])
-        if err:
-            return err
-        return response(200, {"id": existing["id"], "available": int(existing["available"]) + qty})
-
-    lot_id = f"lot-{uuid.uuid4().hex[:12]}"
+    existing_by_key = {
+        (l.get("item"), l.get("size")): l for l in point_lots
+    }
     sample = point_lots[0] if point_lots else {}
-    tx_items = [
-        {
-            "Put": {
-                "TableName": os.environ["LOTS_TABLE"],
-                "Item": {
-                    "id": {"S": lot_id},
-                    "pointId": {"S": point_id},
-                    "pointName": {"S": str(sample.get("pointName") or user.get("name", point_id))},
-                    "address": {"S": str(sample.get("address") or "")},
-                    "phone": {"S": str(sample.get("phone") or user.get("phone", ""))},
-                    "item": {"S": item},
-                    "size": {"S": size},
-                    "available": {"N": str(qty)},
-                    "version": {"N": "1"},
-                },
-                "ConditionExpression": "attribute_not_exists(id)",
-            }
-        }
-    ]
+
+    created_at = datetime.fromtimestamp(int(time.time()), timezone.utc).isoformat()
+    tx_items: list[dict] = []
+    results: list[dict] = []
+    for (item, size), qty in grouped.items():
+        existing = existing_by_key.get((item, size))
+        if existing:
+            tx_items.append(_lot_add_tx(existing["id"], int(existing["version"]), qty))
+            results.append(
+                {
+                    "id": existing["id"],
+                    "item": item,
+                    "size": size,
+                    "available": int(existing["available"]) + qty,
+                }
+            )
+        else:
+            lot_id = f"lot-{uuid.uuid4().hex[:12]}"
+            tx_items.append(
+                {
+                    "Put": {
+                        "TableName": os.environ["LOTS_TABLE"],
+                        "Item": {
+                            "id": {"S": lot_id},
+                            "pointId": {"S": point_id},
+                            "pointName": {"S": str(sample.get("pointName") or user.get("name", point_id))},
+                            "address": {"S": str(sample.get("address") or "")},
+                            "phone": {"S": str(sample.get("phone") or user.get("phone", ""))},
+                            "item": {"S": item},
+                            "size": {"S": size},
+                            "available": {"N": str(qty)},
+                            "createdAt": {"S": created_at},
+                            "version": {"N": "1"},
+                        },
+                        "ConditionExpression": "attribute_not_exists(id)",
+                    }
+                }
+            )
+            results.append(
+                {"id": lot_id, "item": item, "size": size, "available": qty}
+            )
+
     err = _run_tx(tx_items)
     if err:
         return err
-    return response(200, {"id": lot_id, "available": qty})
+    if is_batch:
+        return response(200, {"items": results})
+    return response(200, {"id": results[0]["id"], "available": results[0]["available"]})
 
 
 def handle_post_need(event: dict) -> dict:
@@ -1695,14 +2479,21 @@ def handle_post_need(event: dict) -> dict:
     except Exception:
         return response(400, {"error": "Invalid JSON body."})
 
-    item = body.get("item")
-    size = body.get("size")
-    qty = body.get("qty")
-    item_err = _validate_item_size(item, size)
-    if item_err:
-        return item_err
-    if not isinstance(qty, int) or isinstance(qty, bool) or qty <= 0:
-        return response(400, {"error": "qty must be a positive whole number."})
+    is_batch = isinstance(body, dict) and "items" in body
+    if is_batch:
+        grouped, parse_err = _parse_cart_items(body.get("items"))
+        if parse_err:
+            return parse_err
+    else:
+        item = body.get("item")
+        size = body.get("size")
+        qty = body.get("qty")
+        item_err = _validate_item_size(item, size)
+        if item_err:
+            return item_err
+        if not isinstance(qty, int) or isinstance(qty, bool) or qty <= 0:
+            return response(400, {"error": "qty must be a positive whole number."})
+        grouped = {(item, size): qty}
 
     shelter_id = user["entityId"]
     needs_table = get_table(os.environ["NEEDS_TABLE"])
@@ -1710,34 +2501,64 @@ def handle_post_need(event: dict) -> dict:
         n for n in _scan_all(needs_table, ConsistentRead=True) if n.get("shelterId") == shelter_id
     ]
     sample = shelter_needs[0] if shelter_needs else {}
-    need_id = f"need-{uuid.uuid4().hex[:12]}"
+    group_id = f"grp-{uuid.uuid4().hex[:12]}" if is_batch else None
+    created_at = datetime.fromtimestamp(int(time.time()), timezone.utc).isoformat()
 
-    tx_items = [
-        {
-            "Put": {
-                "TableName": os.environ["NEEDS_TABLE"],
-                "Item": {
-                    "id": {"S": need_id},
-                    "shelterId": {"S": shelter_id},
-                    "shelterName": {"S": str(sample.get("shelterName") or user.get("name", shelter_id))},
-                    "area": {"S": str(sample.get("area") or "")},
-                    "address": {"S": str(sample.get("address") or "")},
-                    "phone": {"S": str(sample.get("phone") or user.get("phone", ""))},
-                    "item": {"S": item},
-                    "size": {"S": size},
-                    "requested": {"N": str(qty)},
-                    "committed": {"N": "0"},
-                    "status": {"S": "OPEN"},
-                    "version": {"N": "1"},
-                },
-                "ConditionExpression": "attribute_not_exists(id)",
-            }
+    tx_items: list[dict] = []
+    results: list[dict] = []
+    for (item, size), qty in grouped.items():
+        need_id = f"need-{uuid.uuid4().hex[:12]}"
+        need_item = {
+            "id": {"S": need_id},
+            "shelterId": {"S": shelter_id},
+            "shelterName": {"S": str(sample.get("shelterName") or user.get("name", shelter_id))},
+            "area": {"S": str(sample.get("area") or "")},
+            "address": {"S": str(sample.get("address") or "")},
+            "phone": {"S": str(sample.get("phone") or user.get("phone", ""))},
+            "item": {"S": item},
+            "size": {"S": size},
+            "requested": {"N": str(qty)},
+            "committed": {"N": "0"},
+            "status": {"S": "OPEN"},
+            "createdAt": {"S": created_at},
+            "version": {"N": "1"},
         }
-    ]
+        if group_id:
+            need_item["requestGroupId"] = {"S": group_id}
+        tx_items.append(
+            {
+                "Put": {
+                    "TableName": os.environ["NEEDS_TABLE"],
+                    "Item": need_item,
+                    "ConditionExpression": "attribute_not_exists(id)",
+                }
+            }
+        )
+        results.append(
+            {
+                "id": need_id,
+                "item": item,
+                "size": size,
+                "requested": qty,
+                "committed": 0,
+                "status": "OPEN",
+            }
+        )
+
     err = _run_tx(tx_items)
     if err:
         return err
-    return response(200, {"id": need_id, "requested": qty, "committed": 0, "status": "OPEN"})
+    if is_batch:
+        return response(200, {"requestGroupId": group_id, "needs": results})
+    return response(
+        200,
+        {
+            "id": results[0]["id"],
+            "requested": results[0]["requested"],
+            "committed": 0,
+            "status": "OPEN",
+        },
+    )
 
 
 def _build_need_reduction_tx(
@@ -1979,7 +2800,7 @@ def handle_reroute_claim(event: dict) -> dict:
             "Update": {
                 "TableName": os.environ["CLAIMS_TABLE"],
                 "Key": {"id": {"S": claim_id}},
-                "UpdateExpression": "SET needId = :new_need, #st = :picked, version = version + :one",
+                "UpdateExpression": "SET needId = :new_need, #st = :picked, version = version + :one REMOVE pickupNeedId, pickupPointId, pickupShelterId, deliveryEstimate",
                 "ConditionExpression": "version = :old_v AND #st = :reroute",
                 "ExpressionAttributeNames": {"#st": "status"},
                 "ExpressionAttributeValues": {
@@ -2181,6 +3002,7 @@ def handler(event: dict, _context) -> dict:
         "POST /claims": handle_post_claim,
         "POST /claims/{id}/cancel": handle_cancel_claim,
         "POST /claims/{id}/picked-up": handle_mark_picked_up,
+        "POST /claims/{id}/eta/retry": handle_retry_delivery_eta,
         "POST /claims/{id}/delivered": handle_mark_delivered,
         "GET /claims/{id}/reroute-options": handle_get_reroute_options,
         "GET /claims/{id}/route": handle_get_claim_route,

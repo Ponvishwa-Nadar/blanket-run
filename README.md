@@ -1,170 +1,147 @@
-# Blanket Run — AWS implementation
+# Blanket Run
 
-## 1. Project overview
+**Location-aware coordination for winter clothing donations.** Built for WeMakeDevs Winter Hacks 2026 in collaboration with AWS Builder Center.
 
-Winter clothing and blankets often need to move from several donation collection points to shelters with changing needs. Blanket Run helps coordinate those handoffs: collection points publish available stock, shelters request items, and volunteers reserve matching items for delivery.
+![Python 3.12](https://img.shields.io/badge/Python-3.12-blue) ![AWS Lambda](https://img.shields.io/badge/AWS-Lambda-orange) ![Frontend](https://img.shields.io/badge/Frontend-HTML%20%7C%20CSS%20%7C%20JavaScript-yellow) ![Offline tests](https://img.shields.io/badge/offline%20tests-220%20passed-brightgreen)
 
-- **Collection points** add stock, confirm pickups and confirm physical returns.
-- **Shelters** manage needs, reject unsuitable deliveries and confirm receipt.
-- **Volunteers** claim matching stock, collect it and deliver it, reroute when a shelter's need changes, or return items to the collection point.
+## The problem
 
-A claim begins as `CLAIMED`. An uncollected claim can expire or be released, restoring stock and freeing demand. After a point confirms pickup, it becomes `PICKED_UP`; the shelter can confirm delivery. A changed need can put an in-transit claim into `NEEDS_REROUTE`, where the volunteer can select another eligible shelter or return the items. A return is complete only when the collection point confirms receipt.
+Getting warm clothing to shelters involves more than collecting donations. Inventory and sizes may not match changing demand, volunteers need to coordinate transport between multiple locations, and duplicate reservations can make stock or needs appear available when they are not. Shelters also need visibility into items that have actually been picked up.
 
-This directory contains the AWS implementation. The original [Next.js/Supabase implementation](../nextjs-supabase/) is separate.
+## The solution
 
-## 2. Architecture
+Blanket Run coordinates collection points, volunteers and shelters through a location-aware logistics workflow. It matches item and size requirements, reserves stock and demand together, and follows each claim from pickup through delivery, rerouting or physical return.
 
-The static HTML, CSS and JavaScript frontend is manually hosted on AWS Amplify. Protected HTTP requests use the existing custom JWT and Lambda authorizer. The API Lambda reads and updates DynamoDB; stream events trigger a separate realtime Lambda to notify connected dashboards to refresh.
+## How it works
 
 ```mermaid
 flowchart LR
-  Hosting[Amplify static hosting] --> Browser[Browser: static frontend and MapLibre]
-  Browser -->|Map style and tiles: restricted API key| Maps[Amazon Location Maps V2]
-  Browser -->|HTTPS and JWT| HTTP[API Gateway HTTP API]
-  HTTP -->|Protected requests| Auth[JWT Lambda authorizer]
-  HTTP --> API[Python 3.12 API Lambda]
-  API <--> Data[(DynamoDB: users, lots, needs, claims)]
-  API -.->|Geocoding helper| Places[Amazon Location Places V2]
-  API -->|On-demand claim route| Routes[Amazon Location Routes V2]
-  Data -->|Lot, need and claim changes| Streams[DynamoDB Streams]
-  Streams --> Realtime[Realtime Lambda]
-  Realtime <--> Connections[(DynamoDB connections)]
-  Browser <-->|WSS| WS[API Gateway WebSocket API]
-  WS -->|Connect and disconnect| Realtime
-  Realtime -->|Refresh notifications| WS
+  P[Collection point publishes stock] --> M[Match items and sizes]
+  S[Shelter posts multi-item needs] --> M
+  M --> V[Volunteer chooses available bundle]
+  V --> R[Atomic claim reservation]
+  R --> C[Point confirms pickup per claim]
+  C --> E[Shelter sees pickup-based ETA]
+  E --> D[Shelter confirms delivery]
+  C --> X[Changed or rejected delivery]
+  X --> Y[Volunteer reroutes or returns items]
+  Y --> Z[Point confirms physical return]
 ```
 
-The Places helper is not currently connected to registration or a public API. The WebSocket connection uses the existing authentication flow; refresh notifications cause dashboards to reload data.
+1. Collection points publish inventory; shelters submit one or more item-and-size needs.
+2. Volunteers browse matching stock and suggested delivery bundles, with filters and advisory distance sorting.
+3. Claims reserve stock and demand atomically. A point confirms each physical pickup.
+4. The receiving shelter can see a best-effort pickup-based arrival estimate and confirm delivery. Changed or rejected deliveries can be rerouted or returned to the point.
 
-## 3. Existing capabilities
+## Implemented features
 
-- **Atomic reservations:** claim creation updates stock, shelter demand and the claim together using version-checked DynamoDB transactions.
-- **Expiry:** uncollected reservations expire lazily during relevant requests. The default reservation period is 30 minutes and can be configured with `claim_ttl_seconds`.
-- **Idempotency:** an optional `Idempotency-Key` allows a volunteer to retry a claim safely; reusing a key with a different request is rejected.
-- **Delivery lifecycle:** collection points confirm pickup, shelters confirm delivery, and the application supports cancellation, rejection, rerouting and physical return confirmation.
-- **Authorization:** role and organisation identity come from the authenticated JWT rather than action request bodies.
-- **Matching and filters:** available stock and needs must match by item and size; volunteers can filter by item, size, quantity and textual location. Item-dependent size validation is enforced.
-- **Realtime updates:** DynamoDB Streams and the WebSocket API notify dashboards to refresh after relevant changes.
+- **Role-specific dashboards and authentication:** JWT-backed volunteer, collection-point and shelter workflows with role and organisation checks.
+- **Stock and demand:** single-item and multi-item carts; item/size validation, quantities and partial fulfilment. A collection-point directory shows other points and their available inventory.
+- **Matching and trips:** location-aware straight-line distance sorting and minimum-trip bundle suggestions. A bundle groups individual claims; it is not proof of one physical route, shared pickup or common ETA.
+- **Reliable reservations:** conditional DynamoDB transactions, optional idempotency keys and lazy expiry of uncollected claims.
+- **Delivery lifecycle:** pickup and receipt confirmation, rejection, rerouting and physical return confirmation.
+- **Maps and routes:** MapLibre and Amazon Location Maps V2; an owning volunteer can request a server-authorized pickup-to-current-shelter road route. Missing maps or coordinates leave the address-based workflow usable.
+- **Shelter ETA:** a best-effort road estimate is calculated after confirmed pickup, stored per claim and displayed with a local countdown. Eligible shelters can explicitly retry unavailable estimates.
+- **Realtime and interface:** DynamoDB Streams and WebSockets prompt dashboard refreshes; the Warmth Dispatch interface includes role-specific views, tabs and chronological displays.
 
-## 4. Location-services improvements
+## AWS architecture
 
-Point and shelter user records can hold one canonical location instead of geocoding each lot or need. Where both locations are valid, Haversine calculations provide an inexpensive advisory **straight-line** distance. Availability cards display this distance and offer distance sorting; `GET /available?sort=distance` also supports backend sorting. Unknown distances remain available and sort after known ones. Reroute suggestions are ranked by straight-line distance from the **original pickup point** to each eligible shelter, not from the volunteer's current position.
-
-The [Places V2 helper](./backend/location_service.py) can geocode an address for future administrative use. It returns a candidate requiring review, supports `IntendedUse=Storage` for results intended to be retained, and does not automatically write records. It is not a registration feature.
-
-For an eligible owned claim, `GET /claims/{id}/route` uses server-derived coordinates and Routes V2 to return road distance, estimated duration and GeoJSON route geometry. It is requested on selection, not for every match or WebSocket refresh. The line represents the fixed **pickup-to-current-shelter journey**, not continuous volunteer GPS tracking. The backend rechecks claim and location state after calculation; the frontend checks response identity and version and discards stale selections.
-
-All three dashboards use the shared [MapLibre module](./frontend/js/map.js), pinned to MapLibre GL JS 5.6.1 with Maps V2. Before a claim, the availability feed exposes neither exact coordinates nor addresses or phone numbers. The owning volunteer can receive exact locations for active claims; collection-point and shelter dashboards receive their own location, not counterpart coordinates. If map configuration, tiles, routing or coordinates are unavailable, existing address-based cards and actions remain usable.
-
-## 5. Location data and demonstration fixtures
-
-An optional `organisationLocation` attribute on an existing point or shelter user record holds organisation-level data, for example:
-
-```json
-{
-  "area": "Example area",
-  "latitude": 18.5225,
-  "longitude": 73.8415,
-  "source": "illustrative-pune-demo"
-}
+```mermaid
+flowchart LR
+  Amplify[Amplify static hosting] --> Browser[Volunteer, point and shelter browsers]
+  Browser -->|JWT and HTTPS| HTTP[API Gateway HTTP API]
+  HTTP --> Auth[Lambda JWT authorizer]
+  HTTP --> API[Python API Lambda]
+  API -->|JWT secret| SSM[SSM Parameter Store]
+  API <--> DB[(DynamoDB users, lots, needs and claims)]
+  API --> Routes[Amazon Location Routes V2]
+  Browser -->|restricted browser key| Maps[Amazon Location Maps V2]
+  DB -->|DynamoDB Streams| RT[Realtime Lambda]
+  RT <--> Conn[(DynamoDB connections)]
+  RT --> WS[API Gateway WebSocket API]
+  Browser <-->|authenticated connection| WS
+  WS --> RT
+  TF[Terraform definitions] -.-> HTTP
+  TF -.-> API
+  TF -.-> DB
+  TF -.-> WS
 ```
 
-Coordinates are validated as a complete latitude/longitude pair. Existing records without coordinates continue to work, and existing lot and need addresses remain available. Duplicate organisation identities are treated as ambiguous rather than resolved arbitrarily.
+Amplify hosts the static frontend; API Gateway and Lambda handle authenticated actions; DynamoDB stores application and WebSocket connection data. Streams invoke the realtime handler, which sends refresh messages rather than full records. SSM stores the JWT signing secret. Amazon Location supplies maps and road routes. Terraform defines the AWS infrastructure. A Places V2 geocoding helper exists for administrative use; it is not a public registration feature.
 
-The separate [Pune fixture](./fixtures/pune_locations.json) proposes seven collection points and seven shelters. These are **illustrative demonstration locations**, not fourteen deployed organisations or verified operating shelters. They are not automatically associated with existing accounts.
+## Engineering highlights
 
-The optional [mapping utility](./scripts/map_demo_locations.py) requires explicit fixture-to-entity mappings, defaults to a read-only dry run, validates identity and role, and uses conditional updates when `--apply` is explicitly supplied. Review [LOCATION_DEPLOYMENT.md](./LOCATION_DEPLOYMENT.md) before using it. The existing [seed script](./backend/seed.py) clears tables and must not be used as a migration for shared data.
+- **Transactions and versions:** stock, demand and claims are reserved together with conditional version checks, reducing duplicate allocation under contention.
+- **Expiry and idempotency:** uncollected reservations are released lazily; an idempotency key lets a volunteer retry the same claim request safely.
+- **Authorized routing:** route endpoints are derived from stored claim and organisation records, not arbitrary browser coordinates.
+- **Best-effort ETA:** pickup commits before the external route request. Missing coordinates or routing errors leave pickup successful and the estimate unavailable; stale writes are conditionally rejected. The bounded synchronous request can add pickup-response latency.
+- **Refresh and authorization:** WebSocket messages trigger authenticated dashboard reloads; API actions enforce role and organisation boundaries.
 
-## 6. Repository structure
+## Demo and screenshots
+
+<!-- TODO: Add the team-provided public demo video (under three minutes) and approved screenshots before submission. -->
+
+## Repository structure
 
 ```text
-aws/
-├── backend/
-│   ├── api.py                  HTTP API, JWT authorizer and claim lifecycle
-│   ├── realtime.py             WebSocket and stream notifications
-│   ├── location.py             Coordinate validation and Haversine distance
-│   ├── location_service.py     Places V2 and Routes V2 adapters
-│   └── seed.py                 Destructive seed for an isolated environment
-├── fixtures/
-│   └── pune_locations.json     Illustrative, unmapped demo locations
-├── frontend/
-│   ├── index.html, volunteer.html, point.html, shelter.html
-│   ├── style.css
-│   └── js/
-│       ├── api.js, volunteer.js, point.js, shelter.js
-│       ├── map.js              Shared MapLibre integration
-│       ├── map-config.example.js
-│       └── config.js           Terraform-generated API and WebSocket URLs
-├── scripts/
-│   ├── map_demo_locations.py  Optional location mapping
-│   ├── build_lambda.py        Locked production Lambda package
-│   ├── package_frontend.py    Allowlisted Amplify ZIP
-│   ├── test_auth_local.py     Offline authentication checks
-│   └── aws_integration_test.py, aws_race_test.py
-├── terraform/                 APIs, Lambda, DynamoDB, IAM and configuration
-├── tests/                     Offline pytest regression suite
-├── pyproject.toml, uv.lock    Python dependencies and lockfile
-├── LOCATION_DEPLOYMENT.md     Location release and verification guide
-└── HANDOFF.md                 Broader deployment handoff
+backend/                 Python API, location and realtime handlers; isolated demo seed
+frontend/                Static role dashboards, shared styles and JavaScript
+fixtures/                Illustrative Pune organisation locations
+scripts/                 Packaging, local checks and guarded AWS utilities
+terraform/               AWS infrastructure definitions
+tests/                   Offline regression tests
+pyproject.toml, uv.lock  Python dependencies and lockfile
+HANDOFF.md               General deployment and operational handoff
+LOCATION_DEPLOYMENT.md   Maps, routing and location deployment details
 ```
 
-Key implementation files: [API](./backend/api.py), [realtime handler](./backend/realtime.py), [frontend API client](./frontend/js/api.js), [Terraform](./terraform/) and [tests](./tests/).
+## Getting started
 
-## 7. Local development
-
-Install [uv](https://docs.astral.sh/uv/) and Python 3.12, then run from `aws/`:
+From the repository root, install Python 3.12 and [uv](https://docs.astral.sh/uv/):
 
 ```powershell
-uv python install 3.12
 uv sync --locked
-uv run pytest -q
-uv run python scripts/test_auth_local.py
-uv lock --check
-uv run ruff check tests
+uv run --offline pytest -q
+uv run --offline python scripts/test_auth_local.py
+uv lock --check --offline
+uv run --offline ruff check tests
 ```
 
-Serve the static frontend locally:
+To serve the static files locally, run `uv run python -m http.server 8000 --directory frontend`. This serves only the frontend; it does **not** start a local DynamoDB or Lambda backend. The application needs suitable AWS-backed HTTP and WebSocket endpoints in `frontend/js/config.js`, normally generated by Terraform. For maps, copy [map-config.example.js](./frontend/js/map-config.example.js) to `frontend/js/map-config.js` and supply the intended region, style and restricted Maps-only browser key. Both populated files are Git-ignored. Never put AWS access credentials or JWT signing secrets in frontend configuration. See [LOCATION_DEPLOYMENT.md](./LOCATION_DEPLOYMENT.md) for restrictions and fallback details.
 
-```powershell
-uv run python -m http.server 8000 --directory frontend
-```
+## Testing and verification
 
-The frontend needs suitable API and WebSocket endpoints to use the backend. Terraform generates [config.js](./frontend/js/config.js); preserve the intended working values. For maps, copy [map-config.example.js](./frontend/js/map-config.example.js) to `frontend/js/map-config.js` and provide the region, style and restricted, expiring Maps-only browser key. The populated file is Git-ignored. Do not put AWS access credentials or JWT secrets in frontend configuration. Missing map configuration does not prevent sign-in or the existing address-based workflow.
+The release baseline is **220 passing offline pytest tests**. The suite covers authentication and authorization, matching, carts, claims, idempotency, expiry, delivery lifecycle, location and ETA behavior, and frontend packaging with mocks and network guards. The local authentication checks also passed. Offline tests do not prove deployed IAM, real DynamoDB concurrency, AWS Location availability or browser behavior. Browser and live AWS verification remain release checks; no coverage percentage is claimed.
 
-Build the Lambda artifact from the locked production dependencies:
+## Deployment
 
-```powershell
-uv run python scripts/build_lambda.py
-```
+Build the locked Lambda package, review the Terraform plan and deploy the allowlisted static package through the approved process. Detailed prerequisites, destructive-operation warnings, verification and rollback are in [HANDOFF.md](./HANDOFF.md) and [LOCATION_DEPLOYMENT.md](./LOCATION_DEPLOYMENT.md). No deployment is implied by this README.
 
-This produces `build/backend.zip` for Python 3.12 x86_64 and checks the handler import and V2 SDK models locally. It does not deploy or verify the package in AWS.
+## Development milestones
 
-## 8. Testing and verification
+These are **observed commit-history dates**, not claims about the project's development start date.
 
-| Checkpoint | Passing offline pytest tests |
-| --- | ---: |
-| Before location services | 138 |
-| Phase 2 | 151 |
-| Phase 3 | 165 |
-| Phase 4 | 165 |
-| Release-readiness review | 167 |
+| Date | Commit | Author | Recorded milestone |
+| --- | --- | --- | --- |
+| 2026-12-18 | `cc6967c` | samyakchhajed | Running application baseline |
+| 2026-12-18 | `75268b4` | Neel Pavale | Warmth Dispatch interface |
+| 2026-12-18 | `3f3e97a` | Ponvishwa-Nadar | Delivery ETA and recovery |
+| 2026-12-19 | `e04d8b3` | Neel Pavale | Multi-item carts, trip bundles and point directory |
+| 2026-12-19 | `a75b202` | Ponvishwa-Nadar | Cart and ETA integration |
+| 2026-12-19 | `25d3497` | Neel Pavale | Tabs, chronological headings and inventory/UI polish |
 
-The offline suite uses fakes and stubs with network access blocked. It covers authentication and authorization, item-size validation, inventory and claim transactions, expiry, idempotency, location validation, ranking, routing adapters and related failure cases. The separate local authentication script also passed. Mocked browser checks exercised map fallback, claim selection and stale-response handling, refreshes, distance filters and coordinator displays; these are not real AWS tile or route tests.
+## Limitations and future scope
 
-The guarded [live integration suite](./scripts/aws_integration_test.py) requires a deliberately configured isolated environment. Its mutating suites require explicit opt-in, create records and may leave them behind; do not target shared or production data. See [HANDOFF.md](./HANDOFF.md) for prerequisites and safeguards. Offline checks do not establish real DynamoDB concurrency, deployed IAM behavior or AWS Location availability for the selected data.
+- ETAs begin at confirmed pickup, not a live GPS position, and do not continuously account for delays.
+- Trip IDs group individual claims; they do not establish a shared physical route, pickup or ETA. Similar legs may result in repeated route requests.
+- Reservation expiry is lazy, not a scheduled background process. Organisation-location scans grow in cost with the users table.
+- Demo locations are illustrative. Cloud behavior, key restrictions and the current deployment must be verified in the intended environment.
+- Live volunteer GPS, volunteer-to-pickup navigation and automated simulation are potential future improvements, not implemented features.
 
-## 9. Deployment
+## Contributors and AI disclosure
 
-Deployment is coordinated by the infrastructure owner. Build the Lambda ZIP, review Terraform validation and plan output, configure a restricted and expiring Maps-only browser key, and package the static frontend for manual Amplify upload. The [frontend packaging helper](./scripts/package_frontend.py) uses an explicit allowlist and requires the intended API and map configuration files.
+<!-- TODO: Team to supply verified contributor names, contribution details, and an accurate disclosure of any AI tools used. -->
 
-See [LOCATION_DEPLOYMENT.md](./LOCATION_DEPLOYMENT.md) for the detailed Terraform, key, fixture mapping, packaging, live verification and rollback procedures, and [HANDOFF.md](./HANDOFF.md) for the broader handoff. Review the target environment before any deployment or data-changing operation.
+## Third-party acknowledgements
 
-## 10. Known limitations and pending work
-
-- The application has previously been deployed, but deployment and live verification of these location-services changes—including AWS Maps tiles, routing, IAM and Lambda packaging—remain pending.
-- Terraform formatting and validation were unavailable locally during the release-readiness review.
-- A restricted Maps key has not been provisioned, and the illustrative Pune coordinates have not been mapped to live organisations.
-- There is no continuous GPS tracking or geofencing. Routes begin at the original pickup point, not a volunteer's current position.
-- Canonical location lookup uses a paginated, projected users-table scan on location-aware requests; its read cost and latency grow with the user table.
-- Claim expiration is lazy rather than scheduled. Offline tests do not prove live concurrency or deployed service behavior.
-- Registration and creation of additional demo organisations are future work, not part of the current implementation.
+Built with Python, boto3/botocore, pytest, Ruff, uv, Terraform, MapLibre GL JS and AWS services. MapLibre GL JS is loaded from unpkg; map attribution remains enabled. See the respective projects and services for their own terms. No project licence is asserted here.
