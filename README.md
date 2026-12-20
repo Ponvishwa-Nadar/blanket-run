@@ -87,6 +87,10 @@ The application was deployed on AWS, with the frontend hosted on Amplify. [Repos
 
 The team's demonstration records show a reservation of 20 blankets from College Hall for Sneha Old Age Home, a 3.54 km straight-line separation, and a 4.5 km road route taking about 10 minutes. After pickup confirmation, the shelter displays the pickup-based ETA and receipt controls. These are illustrative demo records, not a report of a physical relief delivery.
 
+[![Watch the Blanket Run demo](https://img.youtube.com/vi/ljlK4I50aqI/hqdefault.jpg)](https://www.youtube.com/watch?v=ljlK4I50aqI)
+
+**[Watch the Blanket Run demo on YouTube](https://www.youtube.com/watch?v=ljlK4I50aqI)**
+
 ## Repository structure
 
 ```text
