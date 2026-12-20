@@ -1,6 +1,8 @@
 # Blanket Run deployment handoff
 
-This guide describes the current repository and intended deployment procedure; it does **not** assert that this revision has been deployed or live-verified. Coordinate account, region, state, plan, data access and rollback with the infrastructure owner before changing AWS resources. See [LOCATION_DEPLOYMENT.md](./LOCATION_DEPLOYMENT.md) for detailed location, Maps key and route procedures.
+Blanket Run was developed and deployed on AWS during **17–20 December 2026**, with all work starting on 17 December. Samyak Chhajed managed AWS infrastructure and deployment. The frontend is hosted at [blanket-run.amplify.app](https://blanket-run.amplify.app). See [README.md](./README.md) for team responsibilities, tools, development milestones and commit/branch status.
+
+This guide documents maintenance and subsequent deployment procedures. Coordinate account, region, state, plan, data access and rollback with the infrastructure owner before changing AWS resources. See [LOCATION_DEPLOYMENT.md](./LOCATION_DEPLOYMENT.md) for detailed location, Maps key and route procedures.
 
 ## Architecture and prerequisites
 
@@ -21,7 +23,7 @@ uv run --offline ruff check tests
 uv run python scripts/build_lambda.py
 ```
 
-The verified offline baseline is 220 passing tests plus the local authentication checks. The build exports locked production dependencies and creates `build/backend.zip` for Python 3.12 x86_64 Linux, then checks imports and Location V2 SDK models locally. Terraform uses this archive for both handlers; rebuild after backend or lockfile changes. A local build does not establish deployed runtime behavior. The build may need package-index access.
+The team-reported release baseline at integrated main commit `33edf45` is 220 passing offline tests plus passing local authentication checks; these were not rerun during this documentation update. The build exports locked production dependencies and creates `build/backend.zip` for Python 3.12 x86_64 Linux, then checks imports and Location V2 SDK models locally. Terraform uses this archive for both handlers; rebuild after backend or lockfile changes. A local build does not establish deployed runtime behavior. The build may need package-index access.
 
 ## Review and apply infrastructure
 

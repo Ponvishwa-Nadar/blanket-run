@@ -2,6 +2,10 @@
 
 **Location-aware coordination for winter clothing donations.** Built for WeMakeDevs Winter Hacks 2026 in collaboration with AWS Builder Center.
 
+All project work, including planning, application development, AWS infrastructure and deployment, began on **17 December 2026** and took place during **17–20 December 2026**, within the hackathon period. There was no pre-event prototype or AWS migration work.
+
+**Deployed application:** [blanket-run.amplify.app](https://blanket-run.amplify.app) · **Source:** [Ponvishwa-Nadar/blanket-run](https://github.com/Ponvishwa-Nadar/blanket-run)
+
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-blue) ![AWS Lambda](https://img.shields.io/badge/AWS-Lambda-orange) ![Frontend](https://img.shields.io/badge/Frontend-HTML%20%7C%20CSS%20%7C%20JavaScript-yellow) ![Offline tests](https://img.shields.io/badge/offline%20tests-220%20passed-brightgreen)
 
 ## The problem
@@ -79,7 +83,9 @@ Amplify hosts the static frontend; API Gateway and Lambda handle authenticated a
 
 ## Demo and screenshots
 
-<!-- TODO: Add the team-provided public demo video (under three minutes) and approved screenshots before submission. -->
+The application was deployed on AWS, with the frontend hosted on Amplify. [Repository screenshots](./screenshots/) show login, volunteer pickup and delivery, collection-point stock and pickup confirmation, and shelter needs and incoming deliveries.
+
+The team's demonstration records show a reservation of 20 blankets from College Hall for Sneha Old Age Home, a 3.54 km straight-line separation, and a 4.5 km road route taking about 10 minutes. After pickup confirmation, the shelter displays the pickup-based ETA and receipt controls. These are illustrative demo records, not a report of a physical relief delivery.
 
 ## Repository structure
 
@@ -111,15 +117,26 @@ To serve the static files locally, run `uv run python -m http.server 8000 --dire
 
 ## Testing and verification
 
-The release baseline is **220 passing offline pytest tests**. The suite covers authentication and authorization, matching, carts, claims, idempotency, expiry, delivery lifecycle, location and ETA behavior, and frontend packaging with mocks and network guards. The local authentication checks also passed. Offline tests do not prove deployed IAM, real DynamoDB concurrency, AWS Location availability or browser behavior. Browser and live AWS verification remain release checks; no coverage percentage is claimed.
+The team reports **220 passing offline pytest tests** on integrated main commit `33edf45`, plus passing local authentication checks during release testing. The suite covers authentication and authorization, matching, carts, claims, idempotency, expiry, delivery lifecycle, location and ETA behavior, and frontend packaging with mocks and network guards. These results are the reported release baseline, not a new test run during this documentation update. The deployed application and screenshots demonstrate the interface; offline tests and screenshots do not establish complete live integration coverage or measured social impact. No coverage percentage is claimed.
 
 ## Deployment
 
-Build the locked Lambda package, review the Terraform plan and deploy the allowlisted static package through the approved process. Detailed prerequisites, destructive-operation warnings, verification and rollback are in [HANDOFF.md](./HANDOFF.md) and [LOCATION_DEPLOYMENT.md](./LOCATION_DEPLOYMENT.md). No deployment is implied by this README.
+The application was deployed on AWS during the hackathon, with Samyak Chhajed managing infrastructure, service configuration and deployment. Amplify hosts the frontend; API Gateway, Lambda, DynamoDB and Amazon Location support the backend and location workflows. See the [deployed application](https://blanket-run.amplify.app).
+
+For subsequent releases, build the locked Lambda package, review the Terraform plan and deploy the allowlisted static package through the approved process. Detailed prerequisites, data safeguards, verification and rollback are in [HANDOFF.md](./HANDOFF.md) and [LOCATION_DEPLOYMENT.md](./LOCATION_DEPLOYMENT.md).
 
 ## Development milestones
 
-These are **observed commit-history dates**, not claims about the project's development start date.
+All work started on **17 December 2026**. The team-provided timeline is:
+
+| Date | Work |
+| --- | --- |
+| 17 December 2026 | Planning and project structure; donation lifecycle, data model, role workflows and AWS architecture |
+| 18 December 2026 | Application skeleton, location and filtering features; initial testing and defect identification |
+| 19 December 2026 | Location fixes, multi-item carts, cart/ETA integration, regression testing, defect resolution and UI polish |
+| 20 December 2026 | Final documentation, repository cleanup, submission preparation and demo recording |
+
+The repository's first recorded commit is on 18 December; this records the running application baseline after work began on 17 December. Recorded commits are listed below.
 
 | Date | Commit | Author | Recorded milestone |
 | --- | --- | --- | --- |
@@ -129,18 +146,32 @@ These are **observed commit-history dates**, not claims about the project's deve
 | 2026-12-19 | `e04d8b3` | Neel Pavale | Multi-item carts, trip bundles and point directory |
 | 2026-12-19 | `a75b202` | Ponvishwa-Nadar | Cart and ETA integration |
 | 2026-12-19 | `25d3497` | Neel Pavale | Tabs, chronological headings and inventory/UI polish |
+| 2026-12-19 | `a2d9661` | Ponvishwa-Nadar | Release documentation and deployment guides |
+| 2026-12-19 | `33edf45` | Ponvishwa Jawahar Nadar | Release merged into main; team-reported 220-test baseline |
+| 2026-12-20 | `7f7483c` | samyakchhajed | Application screenshots |
+| 2026-12-20 | `e71ce94` | samyakchhajed | Main branch merge; current committed revision at documentation review |
+
+### Branch and commit status
+
+Read-only GitHub branch checks on 20 December 2026 matched the local references. `main` points to `e71ce94`. The tips of `feat/carts-trips-points` (`e04d8b3`), `feat/delivery-eta` (`3f3e97a`), `integration/carts-eta` (`a75b202`), `ui-changes` (`75268b4`), `ui-changes-2` (`25d3497`) and `release/final` (`a2d9661`) are all ancestors of main. The separate `merge-delivery-and-cart` branch (`638f47c`) is not an ancestor of main; cart and ETA integration is present through `a75b202`. These are Git ancestry checks, not GitHub CI check results. No commits or branches were pushed during this documentation update.
 
 ## Limitations and future scope
 
 - ETAs begin at confirmed pickup, not a live GPS position, and do not continuously account for delays.
 - Trip IDs group individual claims; they do not establish a shared physical route, pickup or ETA. Similar legs may result in repeated route requests.
 - Reservation expiry is lazy, not a scheduled background process. Organisation-location scans grow in cost with the users table.
-- Demo locations are illustrative. Cloud behavior, key restrictions and the current deployment must be verified in the intended environment.
+- Demo locations are illustrative. Deployment was completed; future releases still require verification of cloud behavior and key restrictions in the intended environment.
 - Live volunteer GPS, volunteer-to-pickup navigation and automated simulation are potential future improvements, not implemented features.
 
 ## Contributors and AI disclosure
 
-<!-- TODO: Team to supply verified contributor names, contribution details, and an accurate disclosure of any AI tools used. -->
+| Team member | Responsibilities |
+| --- | --- |
+| Samyak Chhajed | AWS infrastructure, service configuration, deployment and cloud troubleshooting; backend/Amplify coordination, API connectivity, DynamoDB, IAM and Amazon Location configuration |
+| Neel Pavale | Initial frontend/backend structure, role dashboards and donation workflows; filtering, multi-item carts, trip bundles, collection-point features, UI improvements and bug fixes |
+| Ponvishwa Nadar | Backend reliability auditing and regression tests; scoped DynamoDB permissions, Amazon Location road routes, pickup-based ETA and authorized recovery; branch integration, combined offline verification, repository cleanup and release documentation |
+
+AI assistance used: **ChatGPT, Codex, Google Antigravity and GitHub Copilot**. Mermaid was used for flowcharts. Responsibilities and the development timeline above were supplied by the team; commit authors and branch status were checked against Git history.
 
 ## Third-party acknowledgements
 

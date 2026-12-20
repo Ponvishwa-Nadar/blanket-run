@@ -1,9 +1,16 @@
 # Location services deployment handoff
 
-This guide is for Samyak, the infrastructure owner. **Deployment, API-key creation,
-and DynamoDB updates change AWS resources. Review the account, environment, plan,
-permissions and rollback with the team before running them.** Nothing in this guide
-has been applied or tested against the deployed environment as part of this review.
+Blanket Run was developed and deployed on AWS during **17–20 December 2026**;
+all project work began on 17 December. Samyak Chhajed managed infrastructure and
+deployment, including Amazon Location configuration. The deployed frontend is
+[blanket-run.amplify.app](https://blanket-run.amplify.app). See [README.md](./README.md)
+for team contributions, tools, development milestones and commit/branch status.
+
+This guide is for Samyak, the infrastructure owner, when maintaining or redeploying
+the location features. **Deployment, API-key creation and DynamoDB updates change
+AWS resources. Review the account, environment, plan, permissions and rollback with
+the team before running them.** This documentation update did not change AWS resources
+or rerun live integration checks.
 
 ## 1. Feature and prerequisites
 
